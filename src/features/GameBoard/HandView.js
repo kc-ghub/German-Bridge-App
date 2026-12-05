@@ -52,7 +52,7 @@ export default function HandView({
         const onCardPress = () => {
           if (!isMyTurnToPlay || animatingCardIdx !== null) return;
           if (!isLegal) {
-            soundManager.playError?.();
+            soundManager.playInvalidPlayReject();
             return;
           }
           if (isSelected) {

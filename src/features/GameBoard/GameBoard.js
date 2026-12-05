@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions, Modal, TextInput } from 'react-native';
 import { supabase } from '../../../supabaseClient';
-import { BidWheel, HandView } from './index';
+import BidWheel from './BidWheel';
+import HandView from './HandView';
 import { sortHand, calculateForbiddenBid, isFinalBidder, getPlayerSeat } from '../../core/gameEngine';
 
 const GameBoard = ({
@@ -58,6 +59,14 @@ const GameBoard = ({
       tricksWon: gs.tricksWon,
       trick: gs.trick,
       myHandCount: gs.hands?.[userId]?.length ?? 0,
+      trumpCard: gs.trumpCard ?? null,
+      isNoTrump: gs.isNoTrump ?? null,
+      lastTrickResult: gs.lastTrickResult ?? null,
+      players: playersList.map(p => ({
+        user_id: p.user_id,
+        seat_number: p.seat_number,
+        nickname: p.nickname,
+      })),
     };
     const deviceInfo = typeof navigator !== 'undefined' ? navigator.userAgent : Platform.OS;
     try {
