@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity } from 'react-native';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, Alert } from 'react-native';
 import MemberAuthCard from './MemberAuthCard';
 
 export default function LobbyScreen({
@@ -30,6 +30,11 @@ export default function LobbyScreen({
   onMemberSignOut,
   onResendVerification,
   onForgotPassword,
+  savedGames = [],
+  savedGamesLoading = false,
+  resumedSavedGame = null,
+  onResumeSavedGame,
+  onDeleteSavedGame,
   onCreateRoom,
   onJoinRoom,
   onStartGame,
@@ -40,6 +45,36 @@ export default function LobbyScreen({
   const [showMemberAuth, setShowMemberAuth] = useState(false);
   const memberCount = players.filter(p => p.is_anonymous === false).length;
   const allMembers = players.length > 0 && memberCount === players.length;
+
+  const resumePlayerIds = resumedSavedGame?.player_ids || [];
+  const resumeMissingCount = resumePlayerIds.filter(
+    pid => !players.some(p => p.user_id === pid)
+  ).length;
+  const allResumeSeated = resumePlayerIds.length > 0 && resumeMissingCount === 0;
+  const resumePending = Boolean(currentRoom?.saved_game_id) && !resumedSavedGame;
+  const startDisabled = resumePending || (
+    currentRoom?.saved_game_id
+      ? !allResumeSeated
+      : players.length < (currentRoom?.max_players || 0)
+  );
+
+  const formatSavedAt = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? '' : d.toLocaleString();
+  };
+
+  const confirmDeleteSavedGame = (savedGame) => {
+    const message = `Delete saved match "${savedGame.title || 'Untitled'}"? This cannot be undone.`;
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (window.confirm(message)) onDeleteSavedGame(savedGame);
+      return;
+    }
+    Alert.alert('Delete saved match', message, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => onDeleteSavedGame(savedGame) },
+    ]);
+  };
 
   const renderMemberPill = () => (
     <View style={styles.hostStatusBar}>
@@ -164,6 +199,40 @@ export default function LobbyScreen({
               <TouchableOpacity style={[styles.button, { backgroundColor: '#10b981', marginTop: 15 }]} onPress={onCreateRoom}>
                 <Text style={styles.btnText}>Create & Launch Table</Text>
               </TouchableOpacity>
+
+              {savedGamesLoading ? (
+                <Text style={styles.savedGamesLoading}>Loading saved matches…</Text>
+              ) : null}
+
+              {savedGames.length > 0 ? (
+                <View style={styles.savedGamesSection}>
+                  <Text style={styles.savedGamesTitle}>💾 Saved Matches</Text>
+                  {savedGames.map((game) => (
+                    <View key={game.id} style={styles.savedGameRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.savedGameTitle} numberOfLines={1}>{game.title || 'Untitled match'}</Text>
+                        <Text style={styles.savedGameMeta}>
+                          {game.player_ids?.length || 0} players • {formatSavedAt(game.updated_at)}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={[styles.savedGameResumeBtn, loading && { opacity: 0.5 }]}
+                        disabled={loading}
+                        onPress={() => onResumeSavedGame(game)}
+                      >
+                        <Text style={styles.savedGameResumeText}>Resume</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.savedGameDeleteBtn, loading && { opacity: 0.5 }]}
+                        disabled={loading}
+                        onPress={() => confirmDeleteSavedGame(game)}
+                      >
+                        <Text style={styles.savedGameDeleteText}>Delete</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
             </View>
           )}
         </View>
@@ -252,6 +321,9 @@ export default function LobbyScreen({
                   ? '💾 All Members • Game Save Ready'
                   : `👤 Members ${memberCount}/${players.length} • Save requires all players to be Members`}
               </Text>
+              {currentRoom.host_id === userId ? (
+                <Text style={styles.passcodeText}>Table Passcode: {currentRoom.passcode || '—'}</Text>
+              ) : null}
             </View>
             <TouchableOpacity
               onPress={onOpenRules}
@@ -261,6 +333,28 @@ export default function LobbyScreen({
               <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>Rules</Text>
             </TouchableOpacity>
           </View>
+
+          {resumedSavedGame ? (
+            <View style={styles.resumeBanner}>
+              <Text style={styles.resumeBannerTitle}>
+                📂 Resuming: {resumedSavedGame.title || 'Saved match'}
+              </Text>
+              <View style={styles.resumeChecklist}>
+                {(resumedSavedGame.game_state?.players || []).map((p) => {
+                  const seated = players.some(x => x.user_id === p.user_id);
+                  return (
+                    <Text
+                      key={p.user_id}
+                      style={[styles.resumeCheckRow, seated ? styles.resumeSeated : styles.resumeWaiting]}
+                    >
+                      {seated ? '🟢' : '⏳'} Seat {p.seat_number}: {p.nickname || 'Player'}
+                      {seated ? ' — Seated' : ' — Waiting'}
+                    </Text>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
 
           <TouchableOpacity style={[styles.button, { backgroundColor: '#8b5cf6', marginBottom: 20 }]} onPress={copyInviteLink}>
             <Text style={styles.btnText}>🔗 Copy Invite Link for Friends</Text>
@@ -295,26 +389,34 @@ export default function LobbyScreen({
                 styles.button, 
                 { 
                   marginTop: 20, 
-                  backgroundColor: players.length >= currentRoom.max_players ? '#10b981' : '#374151',
-                  borderColor: players.length >= currentRoom.max_players ? '#34d399' : '#4b5563',
+                  backgroundColor: startDisabled ? '#374151' : '#10b981',
+                  borderColor: startDisabled ? '#4b5563' : '#34d399',
                   borderWidth: 1
                 }
               ]} 
-              disabled={players.length < currentRoom.max_players}
+              disabled={startDisabled || loading}
               onPress={onStartGame}
             >
               <Text style={styles.btnText}>
-                {players.length >= currentRoom.max_players 
-                  ? '▶ Start Game Session' 
-                  : `Waiting for Players (${players.length}/${currentRoom.max_players})...`}
+                {resumePending
+                  ? '⏳ Loading saved match…'
+                  : currentRoom.saved_game_id
+                    ? (allResumeSeated ? '▶ Resume Match' : `Waiting for ${resumeMissingCount} original player(s)…`)
+                    : (players.length >= currentRoom.max_players
+                      ? '▶ Start Game Session'
+                      : `Waiting for Players (${players.length}/${currentRoom.max_players})...`)}
               </Text>
             </TouchableOpacity>
           ) : (
             <View style={styles.guestStatusBanner}>
               <Text style={styles.guestStatusText}>
-                {players.length >= currentRoom.max_players 
-                  ? '⌛ All players seated. Waiting for Host to start...' 
-                  : `⌛ Waiting for remaining players (${players.length}/${currentRoom.max_players})...`}
+                {resumePending
+                  ? '⌛ Loading saved match…'
+                  : currentRoom.saved_game_id
+                    ? (allResumeSeated ? '⌛ All original players seated. Waiting for Host to resume…' : `⌛ Waiting for ${resumeMissingCount} original player(s)…`)
+                    : (players.length >= currentRoom.max_players
+                      ? '⌛ All players seated. Waiting for Host to start...'
+                      : `⌛ Waiting for remaining players (${players.length}/${currentRoom.max_players})...`)}
               </Text>
             </View>
           )}
@@ -541,5 +643,39 @@ const styles = StyleSheet.create({
   saveStatusReady: { color: '#10b981' },
   saveStatusPending: { color: '#f59e0b' },
   badgeMember: { color: '#10b981', fontSize: 11, fontWeight: '700' },
-  badgeGuest: { color: '#9ca3af', fontSize: 11, fontWeight: '700' }
+  badgeGuest: { color: '#9ca3af', fontSize: 11, fontWeight: '700' },
+  passcodeText: { color: '#e2e8f0', fontSize: 12, fontWeight: '700', marginBottom: 6, textAlign: 'center' },
+  savedGamesSection: { marginTop: 20, borderTopWidth: 1, borderColor: '#334155', paddingTop: 12 },
+  savedGamesTitle: { color: '#e2e8f0', fontSize: 13, fontWeight: '800', marginBottom: 8 },
+  savedGamesLoading: { color: '#9ca3af', fontSize: 12, marginTop: 12, textAlign: 'center' },
+  savedGameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#0f172a',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 8,
+    borderWidth: 1,
+    borderColor: '#334155'
+  },
+  savedGameTitle: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
+  savedGameMeta: { color: '#9ca3af', fontSize: 10, marginTop: 2 },
+  savedGameResumeBtn: { backgroundColor: '#10b981', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10 },
+  savedGameResumeText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
+  savedGameDeleteBtn: { backgroundColor: '#7f1d1d', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10 },
+  savedGameDeleteText: { color: '#f87171', fontSize: 11, fontWeight: '800' },
+  resumeBanner: {
+    backgroundColor: '#0f172a',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#60a5fa'
+  },
+  resumeBannerTitle: { color: '#60a5fa', fontSize: 13, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
+  resumeChecklist: { gap: 4 },
+  resumeCheckRow: { fontSize: 12, fontWeight: '600' },
+  resumeSeated: { color: '#10b981' },
+  resumeWaiting: { color: '#f59e0b' }
 });

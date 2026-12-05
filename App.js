@@ -163,8 +163,25 @@ export default function App() {
   const setErrorLog = (msg) => setStatusBanner(msg ? { type: 'error', message: msg } : null);
   const [roundCountdown, setRoundCountdown] = useState(null);
 
+  // Saved games (Step 3B)
+  const [savedGames, setSavedGames] = useState([]);
+  const [savedGamesLoading, setSavedGamesLoading] = useState(false);
+  const [resumedSavedGame, setResumedSavedGame] = useState(null);
+
   // Normalized game definition; legacy rooms without game_type resolve to German Bridge.
   const activeGameConfig = getGameConfig(currentRoom?.game_type);
+
+  // Client-side eligibility only — the RPC re-verifies against auth.users.
+  const liveGameState = currentRoom?.game_state;
+  const canSaveGame = Boolean(
+    currentRoom?.id &&
+    currentRoom.host_id === userId &&
+    !isAnonymous &&
+    liveGameState?.phase &&
+    liveGameState.phase !== 'game_over' &&
+    (liveGameState.players?.length || 0) > 0 &&
+    liveGameState.players.every(p => p.is_anonymous === false)
+  );
 
   // Channel reference
   const channelRef = useRef(null);
@@ -218,7 +235,7 @@ export default function App() {
         .from('rooms')
         .select('*')
         .eq('id', roomId)
-        .single();
+        .maybeSingle();
 
       if (error || !latestRoom) return;
 
@@ -332,6 +349,51 @@ export default function App() {
     });
     return () => subscription.unsubscribe();
   }, []);
+
+  // Host screen: load this member's saved matches.
+  useEffect(() => {
+    let cancelled = false;
+    if (isAnonymous || userRole !== 'host' || currentRoom || !userId) {
+      setSavedGames([]);
+      return undefined;
+    }
+    (async () => {
+      setSavedGamesLoading(true);
+      try {
+        const { data, error } = await supabase
+          .from('saved_games')
+          .select('id, title, game_type, player_ids, game_state, updated_at')
+          .eq('host_id', userId)
+          .order('updated_at', { ascending: false });
+        if (error) throw error;
+        if (!cancelled) setSavedGames(data || []);
+      } catch (err) {
+        if (!cancelled) setStatusBanner({ type: 'error', message: err.message });
+      } finally {
+        if (!cancelled) setSavedGamesLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isAnonymous, userRole, currentRoom?.id, userId]);
+
+  // Resume lobby: hydrate the linked save (survives refresh for host and players).
+  useEffect(() => {
+    let cancelled = false;
+    const savedId = currentRoom?.status === 'lobby' ? currentRoom?.saved_game_id : null;
+    if (!savedId || !userId) {
+      setResumedSavedGame(null);
+      return undefined;
+    }
+    (async () => {
+      const { data, error } = await supabase
+        .from('saved_games')
+        .select('id, title, game_type, host_id, player_ids, game_state, updated_at')
+        .eq('id', savedId)
+        .maybeSingle();
+      if (!cancelled) setResumedSavedGame(error ? null : data);
+    })();
+    return () => { cancelled = true; };
+  }, [currentRoom?.id, currentRoom?.status, currentRoom?.saved_game_id, userId]);
 
   // Warn host before closing the browser tab/window in lobby
   useEffect(() => {
@@ -741,7 +803,7 @@ export default function App() {
         .from('rooms')
         .select('*')
         .eq('id', cleanCode)
-        .single();
+        .maybeSingle();
 
       if (roomError || !room) {
         throw new Error(`Room ${cleanCode} does not exist.`);
@@ -819,6 +881,50 @@ export default function App() {
 
 // 9. Host Action: Start Game Session (Randomize Round 1 Lead)
   const handleStartGame = async () => {
+    if (currentRoom?.saved_game_id && !resumedSavedGame) {
+      setErrorLog('Saved match is still loading. Please wait a moment and try again.');
+      return;
+    }
+
+    if (currentRoom?.saved_game_id && resumedSavedGame) {
+      const expectedIds = resumedSavedGame.player_ids || [];
+      const everyoneSeated =
+        expectedIds.length > 0 &&
+        expectedIds.every(pid => players.some(p => p.user_id === pid));
+      if (!everyoneSeated) {
+        setErrorLog('All original players must be seated before resuming.');
+        return;
+      }
+      setLoading(true);
+      setErrorLog('');
+      try {
+        // Restore the original seats — never re-assign from Presence order.
+        const savedPlayers = resumedSavedGame.game_state?.players || [];
+        const rows = savedPlayers.map(p => ({
+          room_id: currentRoom.id,
+          user_id: p.user_id,
+          seat_number: p.seat_number,
+          status: 'active',
+        }));
+
+        await supabase.from('room_players').delete().eq('room_id', currentRoom.id);
+        const { error: insertErr } = await supabase.from('room_players').insert(rows);
+        if (insertErr) throw insertErr;
+
+        const { error: updateErr } = await supabase
+          .from('rooms')
+          .update({ status: 'playing', game_state: resumedSavedGame.game_state })
+          .eq('id', currentRoom.id);
+        if (updateErr) throw updateErr;
+        setCurrentRoom(prev => (prev ? { ...prev, status: 'playing', game_state: resumedSavedGame.game_state } : prev));
+      } catch (err) {
+        setErrorLog(err.message);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (players.length < currentRoom.max_players) return;
     setLoading(true);
     setErrorLog('');
@@ -881,6 +987,7 @@ export default function App() {
         .eq('id', currentRoom.id);
 
       if (updateErr) throw updateErr;
+      setCurrentRoom(prev => (prev ? { ...prev, status: 'playing', game_state: initialGameState } : prev));
     } catch (err) {
       setErrorLog(err.message);
     } finally {
@@ -888,6 +995,86 @@ export default function App() {
     }
   };
   
+  // Persist the live match through the hardened RPC.
+  const handleSaveGame = async () => {
+    const gsNow = currentRoom?.game_state;
+    if (!currentRoom?.id || !gsNow) return { ok: false, error: 'No active match to save.' };
+    if (!canSaveGame) {
+      return { ok: false, error: 'All players must be logged-in Members to save this match.' };
+    }
+    setLoading(true);
+    try {
+      const { data: savedGameId, error } = await supabase.rpc('save_game_snapshot', {
+        p_room_id: currentRoom.id,
+        p_title: `${activeGameConfig.label} • R${gsNow.roundNumber}/${gsNow.totalRounds}`,
+        p_game_type: activeGameConfig.id,
+        p_player_ids: gsNow.players.map(p => p.user_id),
+        p_game_state: gsNow,
+        p_saved_game_id: currentRoom.saved_game_id || null,
+      });
+      if (error) throw error;
+      setCurrentRoom(prev => (prev ? { ...prev, saved_game_id: savedGameId } : prev));
+      return { ok: true, savedGameId };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteSavedGame = async (savedGame) => {
+    if (!savedGame?.id) return { ok: false };
+    setLoading(true);
+    try {
+      const { error } = await supabase.from('saved_games').delete().eq('id', savedGame.id);
+      if (error) throw error;
+      setSavedGames(prev => prev.filter(g => g.id !== savedGame.id));
+      setStatusBanner({ type: 'success', message: 'Saved match deleted.' });
+      return { ok: true };
+    } catch (err) {
+      setStatusBanner({ type: 'error', message: err.message });
+      return { ok: false, error: err.message };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResumeSavedGame = async (savedGame) => {
+    if (!savedGame?.id) return;
+    setLoading(true);
+    setStatusBanner(null);
+    try {
+      const gsSaved = savedGame.game_state || {};
+      const playerCount = (savedGame.player_ids || gsSaved.players || []).length || 4;
+      const mode = gsSaved.mode || 'mountain';
+      const passcode = /^\d{4}$/.test(roomPasscode)
+        ? roomPasscode
+        : String(Math.floor(1000 + Math.random() * 9000));
+
+      const { data: room, error } = await supabase.rpc('create_quick_room', {
+        p_host_id: userId,
+        p_nickname: nickname.trim() || 'Host',
+        p_passcode: passcode,
+        p_max_players: playerCount,
+        p_round_mode: mode,
+      });
+      if (error) throw error;
+
+      const { error: linkErr } = await supabase
+        .from('rooms')
+        .update({ saved_game_id: savedGame.id, game_type: savedGame.game_type })
+        .eq('id', room.id);
+      if (linkErr) throw linkErr;
+
+      setCurrentRoom({ ...room, saved_game_id: savedGame.id, game_type: savedGame.game_type, passcode });
+      saveSession('active_game_session', { roomId: room.id, nickname: nickname.trim(), role: 'host' });
+    } catch (err) {
+      setStatusBanner({ type: 'error', message: err.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // 10. Bidding Submission
   const handlePlaceBid = async (bidValue) => {
     if (!currentRoom?.game_state) return;
@@ -1187,6 +1374,11 @@ export default function App() {
         onMemberSignOut={handleMemberSignOut}
         onResendVerification={handleMemberResendVerification}
         onForgotPassword={handleMemberForgotPassword}
+        savedGames={savedGames}
+        savedGamesLoading={savedGamesLoading}
+        resumedSavedGame={resumedSavedGame}
+        onResumeSavedGame={handleResumeSavedGame}
+        onDeleteSavedGame={handleDeleteSavedGame}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onStartGame={handleStartGame}
@@ -1237,6 +1429,8 @@ export default function App() {
           onLeaveTable={handleLeaveTable}
           onExit={handleLeaveTable}
           soundManager={soundManager}
+          canSaveGame={canSaveGame}
+          onSaveGame={handleSaveGame}
           onOpenRules={() => setShowRulesModal(true)}
         />
       )}

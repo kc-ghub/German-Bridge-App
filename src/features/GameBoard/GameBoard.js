@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions, Modal, TextInput } from 'react-native';
 import { supabase } from '../../../supabaseClient';
 import BidWheel from './BidWheel';
@@ -32,6 +32,8 @@ const GameBoard = ({
   onLeaveTable,
   onExit,
   soundManager,
+  canSaveGame,
+  onSaveGame,
   onOpenRules
 }) => {
   const { width } = useWindowDimensions();
@@ -42,6 +44,43 @@ const GameBoard = ({
   const [bugSubmitting, setBugSubmitting] = useState(false);
   const [bugStatus, setBugStatus] = useState('');
   const isHost = currentRoom?.host_id === userId;
+
+  const [saveUi, setSaveUi] = useState('idle'); // idle | saving | saved
+  const [saveNotice, setSaveNotice] = useState('');
+  const saveTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+  }, []);
+
+  const resetSaveUiLater = (ms) => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      setSaveUi('idle');
+      setSaveNotice('');
+    }, ms);
+  };
+
+  const handleSavePress = async () => {
+    if (saveUi === 'saving') return;
+    if (!canSaveGame) {
+      setSaveNotice('All players must be logged-in Members to save this match.');
+      resetSaveUiLater(4500);
+      return;
+    }
+    setSaveUi('saving');
+    setSaveNotice('');
+    const res = await onSaveGame();
+    if (res?.ok) {
+      setSaveUi('saved');
+      setSaveNotice('Game saved!');
+      resetSaveUiLater(2500);
+    } else {
+      setSaveUi('idle');
+      setSaveNotice(res?.error || 'Could not save this match.');
+      resetSaveUiLater(5000);
+    }
+  };
   const handleSubmitBugReport = async () => {
     if (!bugNote.trim()) return;
     setBugSubmitting(true);
@@ -124,6 +163,17 @@ const GameBoard = ({
           </Text>
         </View>
         <View style={styles.hudRight}>
+          {isHost && (
+            <TouchableOpacity
+              onPress={handleSavePress}
+              disabled={saveUi === 'saving'}
+              style={[styles.hudButton, styles.saveHudButton, !canSaveGame && styles.saveHudButtonDim]}
+            >
+              <Text style={styles.hudButtonText}>
+                {saveUi === 'saving' ? '💾 …' : saveUi === 'saved' ? '✓ Saved' : '💾 Save'}
+              </Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity
             onPress={() => setShowScoreModal(true)}
             style={styles.hudButton}
@@ -147,6 +197,12 @@ const GameBoard = ({
           </TouchableOpacity>
         </View>
       </View>
+
+      {saveNotice ? (
+        <Text style={[styles.saveNoticeText, saveUi === 'saved' && styles.saveNoticeSuccess]}>
+          {saveNotice}
+        </Text>
+      ) : null}
 
       {(() => {
         const allPlayers = [...(currentRoom?.game_state?.players || [])].sort(
@@ -1256,6 +1312,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 13,
   },
+  saveHudButton: { borderColor: '#10b981' },
+  saveHudButtonDim: { opacity: 0.55 },
+  saveNoticeText: {
+    color: '#f87171',
+    fontSize: 11,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  saveNoticeSuccess: { color: '#10b981' },
 });
 
 export default GameBoard;
