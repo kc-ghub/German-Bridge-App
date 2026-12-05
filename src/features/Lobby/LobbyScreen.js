@@ -1,23 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { StyleSheet, Text, View, TextInput, TouchableOpacity } from 'react-native';
+import MemberAuthCard from './MemberAuthCard';
 
 export default function LobbyScreen({
   userRole,
   setUserRole,
   statusBanner,
   setStatusBanner,
-  authView,
-  setAuthView,
-  hostEmail,
-  setHostEmail,
-  hostAuthPassword,
-  setHostAuthPassword,
-  hostInviteCode,
-  setHostInviteCode,
-  hostSignupNickname,
-  setHostSignupNickname,
-  authenticatedHostEmail,
-  isHostAuthenticated,
+  isAnonymous,
+  authenticatedEmail,
   nickname,
   setNickname,
   roomPasscode,
@@ -34,11 +25,11 @@ export default function LobbyScreen({
   players,
   userId,
   loading,
-  onHostEmailLogin,
-  onHostEmailSignUp,
+  onMemberSignIn,
+  onMemberSignUp,
+  onMemberSignOut,
   onResendVerification,
   onForgotPassword,
-  onHostSignOut,
   onCreateRoom,
   onJoinRoom,
   onStartGame,
@@ -46,10 +37,20 @@ export default function LobbyScreen({
   copyInviteLink,
   onOpenRules
 }) {
-  const handleAuthViewChange = (newView) => {
-    setStatusBanner?.(null);
-    setAuthView(newView);
-  };
+  const [showMemberAuth, setShowMemberAuth] = useState(false);
+  const memberCount = players.filter(p => p.is_anonymous === false).length;
+  const allMembers = players.length > 0 && memberCount === players.length;
+
+  const renderMemberPill = () => (
+    <View style={styles.hostStatusBar}>
+      <Text style={styles.hostStatusText} numberOfLines={1}>
+        🏆 Member: {authenticatedEmail || 'Signed in'}
+      </Text>
+      <TouchableOpacity style={styles.signOutButton} onPress={onMemberSignOut}>
+        <Text style={styles.signOutButtonText}>Sign Out</Text>
+      </TouchableOpacity>
+    </View>
+  );
 
   const renderStatusBanner = () => {
     if (!statusBanner?.message) return null;
@@ -66,158 +67,6 @@ export default function LobbyScreen({
         </Text>
       </View>
     );
-  };
-
-  const renderHostAuthCard = () => {
-    if (authView === 'login') {
-      return (
-        <View>
-          <Text style={styles.cardTitle}>Host Beta Sign In</Text>
-          <Text style={styles.label}>Email</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="your@email.com"
-            placeholderTextColor="#6b7280"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            value={hostEmail}
-            onChangeText={setHostEmail}
-          />
-          <Text style={styles.label}>Password</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Enter password..."
-            placeholderTextColor="#6b7280"
-            secureTextEntry
-            value={hostAuthPassword}
-            onChangeText={setHostAuthPassword}
-          />
-          <TouchableOpacity 
-            style={[styles.button, loading && styles.buttonDisabled]} 
-            onPress={onHostEmailLogin}
-            disabled={loading}
-          >
-            <Text style={styles.btnText}>Sign In</Text>
-          </TouchableOpacity>
-          <View style={styles.linkRow}>
-            <TouchableOpacity onPress={() => handleAuthViewChange('forgot_password')}>
-              <Text style={styles.linkText}>Forgot Password?</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => handleAuthViewChange('signup')}>
-              <Text style={styles.linkText}>New beta host? Create an account</Text>
-            </TouchableOpacity>
-          </View>
-          <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => { setStatusBanner?.(null); setUserRole(null); }}>
-            <Text style={{ color: '#60a5fa' }}>← Back to Selection</Text>
-          </TouchableOpacity>
-        </View>
-      );
-    }
-
-    if (authView === 'signup') {
-      return (
-        <View>
-          <Text style={styles.cardTitle}>Create Beta Host Account</Text>
-          <Text style={styles.label}>Display Nickname</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Your Display Name"
-            placeholderTextColor="#6b7280"
-            value={hostSignupNickname}
-            onChangeText={setHostSignupNickname}
-          />
-          <Text style={styles.label}>Email Address</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="your@email.com"
-            placeholderTextColor="#6b7280"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            value={hostEmail}
-            onChangeText={setHostEmail}
-          />
-          <Text style={styles.label}>Password (min 6 chars)</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Min 6 characters"
-            placeholderTextColor="#6b7280"
-            secureTextEntry
-            value={hostAuthPassword}
-            onChangeText={setHostAuthPassword}
-          />
-          <Text style={styles.label}>Beta Invite Code</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="e.g. BRIDGE2026"
-            placeholderTextColor="#6b7280"
-            autoCapitalize="characters"
-            value={hostInviteCode}
-            onChangeText={setHostInviteCode}
-          />
-          <TouchableOpacity 
-            style={[styles.button, loading && styles.buttonDisabled]} 
-            onPress={onHostEmailSignUp}
-            disabled={loading}
-          >
-            <Text style={styles.btnText}>Create Host Account</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => handleAuthViewChange('login')}>
-            <Text style={{ color: '#60a5fa' }}>Already have an account? Sign In</Text>
-          </TouchableOpacity>
-        </View>
-      );
-    }
-
-    if (authView === 'verify_pending') {
-      return (
-        <View>
-          <Text style={styles.cardTitle}>Verify Your Email</Text>
-          <Text style={styles.bodyText}>
-            We sent a confirmation link to {hostEmail}. Click the link in your inbox to activate your host table access.
-          </Text>
-          <TouchableOpacity 
-            style={[styles.button, loading && styles.buttonDisabled]} 
-            onPress={onResendVerification}
-            disabled={loading}
-          >
-            <Text style={styles.btnText}>Resend Confirmation Email</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => handleAuthViewChange('login')}>
-            <Text style={{ color: '#60a5fa' }}>← Back to Sign In</Text>
-          </TouchableOpacity>
-        </View>
-      );
-    }
-
-    if (authView === 'forgot_password') {
-      return (
-        <View>
-          <Text style={styles.cardTitle}>Reset Host Password</Text>
-          <Text style={styles.label}>Registered Email Address</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="your@email.com"
-            placeholderTextColor="#6b7280"
-            keyboardType="email-address"
-            autoCapitalize="none"
-            value={hostEmail}
-            onChangeText={setHostEmail}
-          />
-          <TouchableOpacity 
-            style={[styles.button, loading && styles.buttonDisabled]} 
-            onPress={onForgotPassword}
-            disabled={loading}
-          >
-            <Text style={styles.btnText}>Send Reset Link</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => handleAuthViewChange('login')}>
-            <Text style={{ color: '#60a5fa' }}>← Back to Sign In</Text>
-          </TouchableOpacity>
-        </View>
-      );
-    }
-
-    return null;
   };
 
   return (
@@ -249,16 +98,19 @@ export default function LobbyScreen({
       {userRole === 'host' && !currentRoom && (
         <View style={styles.card}>
           {renderStatusBanner()}
-          {!isHostAuthenticated ? (
-            renderHostAuthCard()
+          {isAnonymous ? (
+            <MemberAuthCard
+              loading={loading}
+              onSignIn={onMemberSignIn}
+              onSignUp={onMemberSignUp}
+              onForgotPassword={onForgotPassword}
+              onResendVerification={onResendVerification}
+              heading="Sign in to host"
+              subheading="Hosting requires a free Member account — no invite code."
+            />
           ) : (
             <View>
-              <View style={styles.hostStatusBar}>
-                <Text style={styles.hostStatusText}>🟢 {authenticatedHostEmail || 'Verified Host'}</Text>
-                <TouchableOpacity style={styles.signOutButton} onPress={onHostSignOut}>
-                  <Text style={styles.signOutButtonText}>Sign Out</Text>
-                </TouchableOpacity>
-              </View>
+              {renderMemberPill()}
               <Text style={[styles.cardTitle, { marginTop: 16 }]}>Table Settings</Text>
               
               <Text style={styles.label}>Host Nickname</Text>
@@ -357,6 +209,31 @@ export default function LobbyScreen({
           <TouchableOpacity style={styles.button} onPress={onJoinRoom}>
             <Text style={styles.btnText}>Verify & Take Seat</Text>
           </TouchableOpacity>
+
+          {isAnonymous ? (
+            <View style={styles.memberAuthToggleWrap}>
+              <TouchableOpacity style={styles.memberAuthToggle} onPress={() => setShowMemberAuth(v => !v)}>
+                <Text style={styles.memberAuthToggleText}>
+                  {showMemberAuth
+                    ? '▾ Hide Member sign in'
+                    : '🏆 Sign in / Register as Member (required for Game Save)'}
+                </Text>
+              </TouchableOpacity>
+              {showMemberAuth ? (
+                <MemberAuthCard
+                  compact
+                  loading={loading}
+                  onSignIn={onMemberSignIn}
+                  onSignUp={onMemberSignUp}
+                  onForgotPassword={onForgotPassword}
+                  onResendVerification={onResendVerification}
+                />
+              ) : null}
+            </View>
+          ) : (
+            renderMemberPill()
+          )}
+
           <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => setUserRole(null)}>
             <Text style={{ color: '#60a5fa' }}>← Back</Text>
           </TouchableOpacity>
@@ -370,6 +247,11 @@ export default function LobbyScreen({
             <View style={{ flex: 1 }}>
               <Text style={styles.lobbyTitle}>Game Desk Number: <Text style={{ color: '#60a5fa' }}>{currentRoom.id}</Text></Text>
               <Text style={styles.subTitleText}>Mode: {currentRoom.round_mode?.toUpperCase()} • Seats Occupied: {players.length}/{currentRoom.max_players}</Text>
+              <Text style={[styles.saveStatusLine, allMembers ? styles.saveStatusReady : styles.saveStatusPending]}>
+                {allMembers
+                  ? '💾 All Members • Game Save Ready'
+                  : `👤 Members ${memberCount}/${players.length} • Save requires all players to be Members`}
+              </Text>
             </View>
             <TouchableOpacity
               onPress={onOpenRules}
@@ -396,6 +278,11 @@ export default function LobbyScreen({
                     {occupied 
                       ? `🟢 Seat ${seatNum}: ${occupied.nickname || 'Player'}${isHostSeat ? ' (Host)' : ''}` 
                       : `🪑 Seat ${seatNum}: Vacant Position`}
+                    {occupied ? (
+                      <Text style={occupied.is_anonymous ? styles.badgeGuest : styles.badgeMember}>
+                        {occupied.is_anonymous ? '  👤 Guest' : '  ✅ Member'}
+                      </Text>
+                    ) : null}
                   </Text>
                 </View>
               );
@@ -638,5 +525,21 @@ const styles = StyleSheet.create({
     color: '#9ca3af',
     fontWeight: '600',
     fontSize: 14
-  }
+  },
+  memberAuthToggleWrap: { marginTop: 16 },
+  memberAuthToggle: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+    backgroundColor: '#0f172a',
+    alignItems: 'center'
+  },
+  memberAuthToggleText: { color: '#60a5fa', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  saveStatusLine: { fontSize: 11, fontWeight: '700', marginBottom: 10, textAlign: 'center' },
+  saveStatusReady: { color: '#10b981' },
+  saveStatusPending: { color: '#f59e0b' },
+  badgeMember: { color: '#10b981', fontSize: 11, fontWeight: '700' },
+  badgeGuest: { color: '#9ca3af', fontSize: 11, fontWeight: '700' }
 });

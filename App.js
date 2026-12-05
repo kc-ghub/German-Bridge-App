@@ -31,6 +31,7 @@ import {
   getSuitColor,
   getPlayerSeat
 } from './src/core/gameEngine';
+import { getGameConfig } from './src/core/gameRegistry';
 import { soundManager } from './src/services/soundManager';
 import ScorecardModal from './src/features/Scorecard/ScorecardModal';
 import HowToPlayModal from './src/features/Rules/HowToPlayModal';
@@ -142,10 +143,9 @@ export default function App() {
   const [userId, setUserId] = useState(null);
   const [nickname, setNickname] = useState('');
   const [userRole, setUserRole] = useState(null); // 'host' | 'guest'
+  const [isAnonymous, setIsAnonymous] = useState(true); // conservative until auth resolves
+  const [authenticatedEmail, setAuthenticatedEmail] = useState('');
   
-  // Host Password Verification
-  const [isHostAuthenticated, setIsHostAuthenticated] = useState(false);
-
   // Quick Room Setup Controls (Host)
   const [roomPasscode, setRoomPasscode] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(4);
@@ -163,13 +163,8 @@ export default function App() {
   const setErrorLog = (msg) => setStatusBanner(msg ? { type: 'error', message: msg } : null);
   const [roundCountdown, setRoundCountdown] = useState(null);
 
-  // Host Auth Flow State
-  const [authView, setAuthView] = useState('login');
-  const [hostEmail, setHostEmail] = useState('');
-  const [hostAuthPassword, setHostAuthPassword] = useState('');
-  const [hostInviteCode, setHostInviteCode] = useState('');
-  const [hostSignupNickname, setHostSignupNickname] = useState('');
-  const [authenticatedHostEmail, setAuthenticatedHostEmail] = useState('');
+  // Normalized game definition; legacy rooms without game_type resolve to German Bridge.
+  const activeGameConfig = getGameConfig(currentRoom?.game_type);
 
   // Channel reference
   const channelRef = useRef(null);
@@ -238,6 +233,33 @@ export default function App() {
     }
   };
 
+  // Applies a signed-in, non-anonymous user to local state.
+  // Never signs the user out or demotes them.
+  const applyAuthenticatedUser = async (authUser) => {
+    if (!authUser) return;
+    setUserId(authUser.id);
+    setIsAnonymous(false);
+    setAuthenticatedEmail(authUser.email || '');
+
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('nickname')
+      .eq('id', authUser.id)
+      .maybeSingle();
+
+    // Fall back to the nickname captured at sign-up so email-confirmed members
+    // keep their Display Nickname on first sign-in.
+    const resolvedNickname = (profile?.nickname || '').trim()
+      || (authUser.user_metadata?.nickname || '').trim();
+
+    if (resolvedNickname) {
+      setNickname(prev => (prev.trim() ? prev : resolvedNickname));
+      if (!profile?.nickname) {
+        await supabase.from('profiles').upsert({ id: authUser.id, nickname: resolvedNickname });
+      }
+    }
+  };
+
   // 1. Initialize Anonymous Session & Prioritize Deep-Link URL Over Stale Sessions
   useEffect(() => {
     async function initSession() {
@@ -250,9 +272,10 @@ export default function App() {
         }
         if (user) {
           setUserId(user.id);
+          setIsAnonymous(user.is_anonymous ?? true);
 
           if (!user.is_anonymous) {
-            await activateAndVerifyHost(user);
+            await applyAuthenticatedUser(user);
           }
 
           const params = typeof window !== 'undefined' && window.location?.search 
@@ -280,10 +303,10 @@ export default function App() {
               .from('rooms')
               .select('*')
               .eq('id', savedSession.roomId)
-              .single();
+              .maybeSingle();
 
             if (!roomErr && room && (room.status === 'lobby' || room.status === 'playing')) {
-              setNickname(savedSession.nickname || '');
+              setNickname(prev => savedSession.nickname || prev);
               setUserRole(savedSession.role || 'guest');
               setCurrentRoom(room);
             } else {
@@ -302,7 +325,9 @@ export default function App() {
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if ((event === 'SIGNED_IN' || event === 'USER_UPDATED') && session?.user && !session.user.is_anonymous) {
-        await activateAndVerifyHost(session.user);
+        // Pre-seat auth only: never swap identity while seated at a table.
+        if (currentRoomRef.current) return;
+        await applyAuthenticatedUser(session.user);
       }
     });
     return () => subscription.unsubscribe();
@@ -362,6 +387,7 @@ export default function App() {
         user_id: p.user_id,
         nickname: p.nickname,
         seat_number: idx + 1,
+        is_anonymous: p.is_anonymous ?? true,
         is_host: p.is_host
       }));
 
@@ -400,6 +426,7 @@ export default function App() {
           user_id: userId,
           nickname: nickname || 'Player',
           is_host: currentRoom.host_id === userId,
+          is_anonymous: isAnonymous,
           joined_at: Date.now()
         });
         syncLatestRoom(currentRoom.id);
@@ -517,165 +544,151 @@ export default function App() {
     prevActiveSeat.current = gs.activeSeat;
   }, [currentRoom?.game_state?.activeSeat, currentRoom?.game_state?.phase, userId, players]);
 
-  // Host Activation & Verification Helper
-  const activateAndVerifyHost = async (authUser) => {
-    const { data: canHost, error: claimErr } = await supabase.rpc('claim_host_access', { 
-      p_invite_code: hostInviteCode.trim() || null, 
-      p_nickname: hostSignupNickname.trim() || null 
-    });
-    
-    if (claimErr || !canHost) {
-      await supabase.auth.signOut();
-      const { data: anon } = await supabase.auth.signInAnonymously();
-      if (anon?.user) setUserId(anon.user.id);
-      setIsHostAuthenticated(false);
-      setAuthenticatedHostEmail('');
-      setAuthView('login');
-      setStatusBanner({ type: 'error', message: 'Email verified, but a valid Beta Invite Code is required to host tables.' });
-      return false;
-    }
-    
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('nickname')
-      .eq('id', authUser.id)
-      .single();
-    
-    if (profile?.nickname && !nickname.trim()) {
-      setNickname(profile.nickname);
-    }
-    
-    setUserId(authUser.id);
-    setAuthenticatedHostEmail(authUser.email || '');
-    setIsHostAuthenticated(true);
-    setStatusBanner(null);
-    return true;
-  };
+  // ── Member auth ────────────────────────────────────────────────────────
+  // Two tiers only: Guest = anonymous session, Member = any non-anonymous user.
+  // There is no host invite gate; `!isAnonymous` is sufficient to host.
 
-  // 4. Host Email/Password Login Handler
-  const handleHostEmailLogin = async () => {
-    if (!hostEmail.trim() || !hostAuthPassword.trim()) {
-      setStatusBanner({ type: 'error', message: 'Please enter both email and password.' });
-      return;
+  const handleMemberSignIn = async (email, password) => {
+    const cleanEmail = (email || '').trim();
+    if (!cleanEmail || !password) {
+      return { ok: false, error: 'Please enter both email and password.' };
     }
     setLoading(true);
     setStatusBanner(null);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
-        email: hostEmail.trim(),
-        password: hostAuthPassword.trim()
+        email: cleanEmail,
+        password,
       });
       if (error) throw error;
-      if (!data?.user) return;
-      
-      await activateAndVerifyHost(data.user);
+      if (!data?.user) throw new Error('Sign-in did not return a user.');
+      await applyAuthenticatedUser(data.user);
+      return { ok: true, email: data.user.email || cleanEmail };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
+      return { ok: false, error: err.message };
     } finally {
       setLoading(false);
     }
   };
 
-  // 4b. Host Email/Password Sign-Up Handler
-  const handleHostEmailSignUp = async () => {
-    if (!hostSignupNickname.trim() || !hostEmail.trim() || !hostAuthPassword.trim() || hostAuthPassword.length < 6 || !hostInviteCode.trim()) {
-      setStatusBanner({ type: 'error', message: 'Please fill in all fields (nickname, email, password ≥6 chars, invite code).' });
-      return;
+  const handleMemberSignUp = async (email, password, displayNickname) => {
+    const cleanEmail = (email || '').trim();
+    const cleanNickname = (displayNickname || '').trim();
+    if (!cleanEmail || !password || !cleanNickname) {
+      return { ok: false, error: 'Please fill in nickname, email and password.' };
+    }
+    if (password.length < 6) {
+      return { ok: false, error: 'Password must be at least 6 characters.' };
     }
     setLoading(true);
     setStatusBanner(null);
     try {
       const { data, error } = await supabase.auth.signUp({
-        email: hostEmail.trim(),
-        password: hostAuthPassword,
+        email: cleanEmail,
+        password,
         options: {
           emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
-          data: {
-            nickname: hostSignupNickname.trim(),
-            invite_code: hostInviteCode.trim(),
-          },
+          data: { nickname: cleanNickname },
         },
       });
       if (error) throw error;
-      
-      if (data?.session) {
-        await activateAndVerifyHost(data.user);
-      } else {
-        setAuthView('verify_pending');
-        setStatusBanner({ type: 'success', message: 'Confirmation link sent! Please check your inbox and verify your email.' });
+
+      if (data?.session && data?.user) {
+        // Confirm email = OFF: the account is live immediately.
+        await supabase.from('profiles').upsert({ id: data.user.id, nickname: cleanNickname });
+        await applyAuthenticatedUser(data.user);
+        return { ok: true, email: data.user.email || cleanEmail };
       }
+
+      // Confirm email = ON: no session until the link is clicked.
+      setStatusBanner({ type: 'success', message: 'Confirmation link sent! Check your inbox, then sign in.' });
+      return { ok: false, needsVerification: true, email: cleanEmail };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
+      return { ok: false, error: err.message };
     } finally {
       setLoading(false);
     }
   };
 
-  // 4c. Resend Verification Email Handler
-  const handleResendVerification = async () => {
-    if (!hostEmail.trim()) {
-      setStatusBanner({ type: 'error', message: 'Please enter your email address.' });
-      return;
+  const handleMemberSignOut = async () => {
+    if (currentRoom) {
+      return { ok: false, error: 'Leave the table before signing out.' };
     }
-    setLoading(true);
-    setStatusBanner(null);
-    try {
-      const { error } = await supabase.auth.resend({ 
-        type: 'signup', 
-        email: hostEmail.trim(), 
-        options: { emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined } 
-      });
-      if (error) throw error;
-      setStatusBanner({ type: 'success', message: 'Verification email resent. Check your inbox or spam folder.' });
-    } catch (err) {
-      setStatusBanner({ type: 'error', message: err.message });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // 4d. Forgot Password Handler
-  const handleForgotPassword = async () => {
-    if (!hostEmail.trim()) {
-      setStatusBanner({ type: 'error', message: 'Please enter your email address.' });
-      return;
-    }
-    setLoading(true);
-    setStatusBanner(null);
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(hostEmail.trim(), { 
-        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined 
-      });
-      if (error) throw error;
-      setStatusBanner({ type: 'success', message: 'Password reset link sent if an account exists for this email.' });
-    } catch (err) {
-      setStatusBanner({ type: 'error', message: err.message });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // 4e. Host Sign Out Handler
-  const handleHostSignOut = async () => {
     setLoading(true);
     try {
       await supabase.auth.signOut();
-      setIsHostAuthenticated(false);
-      setAuthenticatedHostEmail('');
-      setAuthView('login');
+      setAuthenticatedEmail('');
+      setIsAnonymous(true);
+      setStatusBanner(null);
       const { data: anon } = await supabase.auth.signInAnonymously();
       if (anon?.user) setUserId(anon.user.id);
-      setStatusBanner({ type: 'info', message: 'Signed out of host account.' });
+      return { ok: true };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
+      return { ok: false, error: err.message };
     } finally {
       setLoading(false);
     }
   };
+
+  const handleMemberResendVerification = async (email) => {
+    const cleanEmail = (email || '').trim();
+    if (!cleanEmail) return { ok: false, error: 'Enter your email address first.' };
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: cleanEmail,
+        options: { emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined },
+      });
+      if (error) throw error;
+      return { ok: true, message: 'Verification email resent. Check your inbox or spam folder.' };
+    } catch (err) {
+      setStatusBanner({ type: 'error', message: err.message });
+      return { ok: false, error: err.message };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleMemberForgotPassword = async (email) => {
+    const cleanEmail = (email || '').trim();
+    if (!cleanEmail) return { ok: false, error: 'Enter your email address first.' };
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+      if (error) throw error;
+      return { ok: true, message: 'Password reset link sent if an account exists for this email.' };
+    } catch (err) {
+      setStatusBanner({ type: 'error', message: err.message });
+      return { ok: false, error: err.message };
+    } finally {
+      setLoading(false);
+    }
+  };
+    
+    
+    
+    
+
+      
+
+      
+
+
+
 
   // 5. Host Creates Game Table
   const handleCreateRoom = async () => {
     isLeavingRef.current = false;
+    if (isAnonymous) {
+      setErrorLog('Please sign in or create a Member account to host a table.');
+      return;
+    }
     if (!nickname.trim()) {
       setErrorLog('Please enter your host nickname.');
       return;
@@ -831,7 +844,7 @@ export default function App() {
         mode: effectiveMode,
         cardsDealt,
         maxCards,
-        players: players,
+        players: players.map(p => ({ ...p, is_anonymous: p.is_anonymous ?? true })),
         initiativeSeat: randomInitiativeSeat,
         activeSeat: randomInitiativeSeat,
         trumpCard: dealResult.trumpCard,
@@ -1151,18 +1164,8 @@ export default function App() {
         statusBanner={statusBanner}
         setStatusBanner={setStatusBanner}
         errorLog={statusBanner?.message || ''}
-        authView={authView}
-        setAuthView={setAuthView}
-        hostEmail={hostEmail}
-        setHostEmail={setHostEmail}
-        hostAuthPassword={hostAuthPassword}
-        setHostAuthPassword={setHostAuthPassword}
-        hostInviteCode={hostInviteCode}
-        setHostInviteCode={setHostInviteCode}
-        hostSignupNickname={hostSignupNickname}
-        setHostSignupNickname={setHostSignupNickname}
-        authenticatedHostEmail={authenticatedHostEmail}
-        isHostAuthenticated={isHostAuthenticated}
+        isAnonymous={isAnonymous}
+        authenticatedEmail={authenticatedEmail}
         nickname={nickname}
         setNickname={setNickname}
         roomPasscode={roomPasscode}
@@ -1179,11 +1182,11 @@ export default function App() {
         players={players}
         userId={userId}
         loading={loading}
-        onHostEmailLogin={handleHostEmailLogin}
-        onHostEmailSignUp={handleHostEmailSignUp}
-        onResendVerification={handleResendVerification}
-        onForgotPassword={handleForgotPassword}
-        onHostSignOut={handleHostSignOut}
+        onMemberSignIn={handleMemberSignIn}
+        onMemberSignUp={handleMemberSignUp}
+        onMemberSignOut={handleMemberSignOut}
+        onResendVerification={handleMemberResendVerification}
+        onForgotPassword={handleMemberForgotPassword}
         onCreateRoom={handleCreateRoom}
         onJoinRoom={handleJoinRoom}
         onStartGame={handleStartGame}
@@ -1208,6 +1211,7 @@ export default function App() {
       {currentRoom && currentRoom.status === 'playing' && (
         <GameBoard
           currentRoom={currentRoom}
+          gameType={activeGameConfig.id}
           userId={userId}
           players={players}
           nickname={nickname}
