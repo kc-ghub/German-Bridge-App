@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
+  Modal, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
 } from 'react-native';
 import {
   PHASES,
@@ -27,7 +27,6 @@ import {
 import { soundManager } from '../../services/soundManager';
 import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
-import useFullScreen from '../../shared/useFullScreen';
 
 const SUIT_SYMBOL = { S: '♠', H: '♥', D: '♦', C: '♣' };
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -46,10 +45,6 @@ export default function FortyScoresBoard({
 }) {
   const { t, language } = useLanguage();
   const { width } = useWindowDimensions();
-  const { isFullScreen, toggleFullScreen, exitFullScreen } = useFullScreen();
-
-  // Leaving the table must not strand the lobby in an expanded full screen.
-  useEffect(() => () => { exitFullScreen(); }, [exitFullScreen]);
 
   const [selected, setSelected] = useState([]);
   const [errorText, setErrorText] = useState('');
@@ -59,6 +54,9 @@ export default function FortyScoresBoard({
   const [showRules, setShowRules] = useState(false);
   const [showExit, setShowExit] = useState(false);
   const [showLastTrick, setShowLastTrick] = useState(false);
+  const [showBuried, setShowBuried] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [scoringRevealed, setScoringRevealed] = useState(true);
   const [dealNonce, setDealNonce] = useState(0);
   const [heldTrick, setHeldTrick] = useState(null);
   const [faultPreview, setFaultPreview] = useState(null);
@@ -121,10 +119,14 @@ export default function FortyScoresBoard({
   const trumpCount = myHand.filter((card) => isTrumpCard(card)).length;
   const firstSideIndex = trumpCount < myHand.length ? trumpCount : -1;
 
-  const exposed = myHand.length > 12
-    ? Math.max(14, Math.floor((Math.min(width, 440) - 40 - 54) / Math.max(1, myHand.length - 1)))
-    : 30;
-  const overlap = myHand.length > 1 ? -(54 - Math.min(30, exposed)) : 0;
+  const handCardWidth = myHand.length > 15 ? 46 : 54;
+  const compactHand = handCardWidth < 50;
+  const handArea = Math.max(220, Math.min(width - 72, 448));
+  const exposed = Math.max(
+    12,
+    Math.min(30, Math.floor((handArea - handCardWidth) / Math.max(1, myHand.length - 1))),
+  );
+  const overlap = myHand.length > 1 ? -(handCardWidth - exposed) : 0;
 
   const selectedCards = selected
     .map((id) => myHand.find((card) => card.id === id))
@@ -148,6 +150,14 @@ export default function FortyScoresBoard({
   const iAmPartnerOfCaller = pendingCaller != null && mySeat === partnerSeat(pendingCaller);
   const isMyTurn = phase === PHASES.PLAYING && mySeat != null && mySeat === nextToAct;
   const buriedCount = phase === PHASES.BURYING && isBanker ? selected.length : 0;
+  const buriedCards = gs.buriedCards || [];
+  const buriedCardsCount = buriedCards.length;
+  const canViewBuried = buriedCardsCount > 0 && (
+    isBanker
+    || phase === PHASES.SCORING
+    || phase === PHASES.HAND_COMPLETE
+    || phase === PHASES.MATCH_OVER
+  );
 
   const flipSecondsLeft = gs.flipDeadlineAt
     ? Math.max(0, Math.ceil((gs.flipDeadlineAt - now) / 1000))
@@ -348,6 +358,19 @@ export default function FortyScoresBoard({
     return undefined;
   }, [gs.lastTrick]);
 
+  // Keep the final trick on the felt briefly before the scoring controls appear.
+  useEffect(() => {
+    if (phase !== PHASES.SCORING || !gs.lastTrick) {
+      setScoringRevealed(true);
+      return undefined;
+    }
+    setScoringRevealed(false);
+    const cardsPerPlay = gs.lastTrick.plays?.[0]?.cards?.length || 1;
+    const holdMs = Math.max(2000, 2000 + Math.max(0, cardsPerPlay - 1) * 750);
+    const timer = setTimeout(() => setScoringRevealed(true), holdMs);
+    return () => clearTimeout(timer);
+  }, [phase, gs.lastTrick]);
+
   useEffect(() => {
     if (played.length > 0) setHeldTrick(null);
   }, [played.length]);
@@ -399,6 +422,11 @@ export default function FortyScoresBoard({
 
   const teamLabel = (seat) => t(teamOfSeat(seat) === 'A' ? 'board.teamA' : 'board.teamB');
 
+  const historyCardLabel = (card) => {
+    if (isJoker(card)) return card.rank === 'JOKER_BIG' ? '🃏★' : '🃏☆';
+    return `${card.rank}${SUIT_SYMBOL[card.suit] || ''}`;
+  };
+
   const renderCard = (card, options = {}) => {
     const {
       selectable = false, inHand = false, index = 0, fan = false,
@@ -433,15 +461,17 @@ export default function FortyScoresBoard({
           !inHand && styles.trickCard,
           !inHand && fan && index > 0 && { marginLeft: -20, zIndex: index + 1 },
           inHand && {
+            width: handCardWidth,
             marginLeft: index === 0 ? 0 : (gap ? 8 : overlap),
             zIndex: isSelected ? 99 : index + 1,
           },
         ]}
       >
-        <View style={styles.cardCorner}>
+        <View style={[styles.cardCorner, compactHand && inHand && styles.compactCardCorner]}>
           <Text
             style={[
               styles.cardCornerRank,
+              compactHand && inHand && styles.compactCornerRank,
               red && styles.cardRedText,
               joker && (isBigJoker ? styles.cardJokerBigText : styles.cardJokerSmallText),
             ]}
@@ -451,6 +481,7 @@ export default function FortyScoresBoard({
           <Text
             style={[
               joker ? styles.cardJokerCornerLabel : styles.cardCornerSuit,
+              compactHand && inHand && styles.compactCornerSuit,
               red && styles.cardRedText,
               joker && (isBigJoker ? styles.cardJokerBigText : styles.cardJokerSmallText),
             ]}
@@ -461,6 +492,7 @@ export default function FortyScoresBoard({
         <Text
           style={[
             styles.cardCenterSymbol,
+            compactHand && inHand && styles.compactCenterSymbol,
             joker && styles.cardCenterJoker,
             red && styles.cardRedText,
           ]}
@@ -486,9 +518,10 @@ export default function FortyScoresBoard({
     return nextSeat(partnerSeat(base));
   };
 
-  const trickPlayView = (quadrant) => {
+  const trickPlayView = (quadrant, sourceOverride = null) => {
     const seat = trickSeatFor(quadrant);
-    const source = heldTrick && played.length === 0 ? (heldTrick.plays || []) : played;
+    const source = sourceOverride
+      || (heldTrick && played.length === 0 ? (heldTrick.plays || []) : played);
     const play = source.find((entry) => entry.seat === seat);
     if (!play) return null;
     const cards = faultPreview && faultPreview.seat === seat
@@ -510,13 +543,9 @@ export default function FortyScoresBoard({
     const active = phase === PHASES.PLAYING && nextToAct === seat;
     return (
       <View style={[styles.pod, active && styles.podActive]}>
-        <Text style={styles.podTeam}>{teamLabel(seat)}</Text>
         <Text style={styles.podName} numberOfLines={1}>{player?.nickname || t('app.player')}</Text>
-        <Text style={styles.podMeta}>
-          {t('app.seat', { seat })} • {t('board.cards', { count: gs.hands?.[seat]?.length || 0 })}
-        </Text>
-        <Text style={styles.podLevel}>
-          {t('board.levelShort', { level: gs.teams?.[teamOfSeat(seat)]?.level || '—' })}
+        <Text style={styles.podLevel} numberOfLines={1}>
+          {teamLabel(seat)} · {t('board.levelShort', { level: gs.teams?.[teamOfSeat(seat)]?.level || '—' })}
         </Text>
         {bankerSeat === seat ? <Text style={styles.crown}>👑 {t('board.banker')}</Text> : null}
       </View>
@@ -666,7 +695,6 @@ export default function FortyScoresBoard({
       return (
         <View>
           <Text style={styles.centerTitle}>{t('board.phase.playing')}</Text>
-          <Text style={styles.turnBanner}>{turnBanner}</Text>
           {faultPreview ? (
             <Text style={styles.faultBanner}>
               {t('board.fault', {
@@ -723,6 +751,28 @@ export default function FortyScoresBoard({
     }
 
     if (phase === PHASES.SCORING) {
+      if (!scoringRevealed && gs.lastTrick) {
+        return (
+          <View>
+            <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
+            <View style={styles.trickQuadrant}>
+              <View style={styles.quadrantNorth}>{trickPlayView('north', gs.lastTrick.plays)}</View>
+              <View style={styles.quadrantMiddle}>
+                <View style={[styles.quadrantSide, styles.quadrantWest]}>
+                  {trickPlayView('west', gs.lastTrick.plays)}
+                </View>
+                <View style={[styles.quadrantSide, styles.quadrantEast]}>
+                  {trickPlayView('east', gs.lastTrick.plays)}
+                </View>
+              </View>
+              <View style={styles.quadrantSouth}>{trickPlayView('south', gs.lastTrick.plays)}</View>
+            </View>
+            <Text style={styles.trickWonBanner}>
+              {t('board.trickWon', { name: playerName(gs.lastTrick.winnerSeat) })}
+            </Text>
+          </View>
+        );
+      }
       return (
         <View>
           <Text style={styles.centerTitle}>{t('board.phase.scoring')}</Text>
@@ -741,7 +791,6 @@ export default function FortyScoresBoard({
     if (phase === PHASES.HAND_COMPLETE) {
       const result = gs.scoreResult;
       const stayed = Boolean(result) && result.newBankerSeat === gs.bankerSeat;
-      const buriedPoints = pointsOfCards(gs.buriedCards || []);
       return (
         <View>
           <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
@@ -763,22 +812,6 @@ export default function FortyScoresBoard({
                 )}
               </Text>
             </>
-          ) : null}
-          {(gs.buriedCards || []).length > 0 ? (
-            <View style={styles.buriedSection}>
-              <Text style={styles.buriedTitle}>{t('board.buriedReveal')}</Text>
-              <View style={styles.trickCards}>
-                {gs.buriedCards.map((card) => renderCard(card))}
-              </View>
-              <Text style={styles.buriedTotal}>
-                {t('board.buriedPointsTotal', { points: buriedPoints })}
-              </Text>
-              <Text style={result?.buriedBonus > 0 ? styles.bonusWon : styles.bonusLost}>
-                {result?.buriedBonus > 0
-                  ? t('board.buriedBonusWon', { points: result.buriedBonus })
-                  : t('board.buriedBonusLost')}
-              </Text>
-            </View>
           ) : null}
           {(isHost || isBanker) ? (
             <TouchableOpacity style={styles.primary} onPress={() => commit((s) => startNextHand(s))}>
@@ -818,30 +851,36 @@ export default function FortyScoresBoard({
   const lastTrick = gs.lastTrick;
 
   return (
-    <View style={[styles.board, isFullScreen && styles.boardFullScreen]}>
+    <View style={styles.board}>
       <View style={styles.hud}>
-        <View style={styles.hudInfo}>
-          <Text style={styles.hudTitle}>{t('game.hud.desk', { id: currentRoom?.id || '?' })}</Text>
-          <Text style={styles.hudAttackerPoints}>
-            {t('board.attackerPointsLabel', { points: gs.capturedPoints?.[attackerTeam] ?? 0 })}
-          </Text>
-        </View>
-        <View style={styles.hudActions}>
-          <TouchableOpacity
-            style={[styles.hudButton, isFullScreen && styles.hudButtonActive]}
-            onPress={toggleFullScreen}
-          >
-            <Text style={styles.hudButtonText}>
-              {isFullScreen ? t('game.fullscreen.exit') : t('game.fullscreen.enter')}
+        <View style={styles.hudRow}>
+          <View style={styles.hudInfo}>
+            <Text style={styles.hudTitle}>{t('game.hud.desk', { id: currentRoom?.id || '?' })}</Text>
+            <Text style={styles.hudAttackerPoints}>
+              {t('board.attackerPointsLabel', { points: gs.capturedPoints?.[attackerTeam] ?? 0 })}
             </Text>
+          </View>
+          <View style={styles.hudRowActions}>
+            <LanguageSwitcher compact />
+            <TouchableOpacity
+              style={styles.hudButton}
+              onPress={() => setIsSoundMuted?.((prev) => !prev)}
+            >
+              <Text style={styles.hudButtonText}>{isSoundMuted ? '🔇' : '🔊'}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+        <View style={styles.hudRow2}>
+          <TouchableOpacity style={styles.hudButton} onPress={() => setShowHistory(true)}>
+            <Text style={styles.hudButtonText}>{t('board.historyButton')}</Text>
           </TouchableOpacity>
-          <LanguageSwitcher compact />
-          <TouchableOpacity
-            style={styles.hudButton}
-            onPress={() => setIsSoundMuted?.((prev) => !prev)}
-          >
-            <Text style={styles.hudButtonText}>{isSoundMuted ? '🔇' : '🔊'}</Text>
-          </TouchableOpacity>
+          {canViewBuried ? (
+            <TouchableOpacity style={styles.hudButton} onPress={() => setShowBuried(true)}>
+              <Text style={styles.hudButtonText}>
+                {t('board.buriedButton', { count: buriedCardsCount })}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity style={styles.hudButton} onPress={() => setShowLastTrick(true)}>
             <Text style={styles.hudButtonText}>{t('board.lastTrickButton')}</Text>
           </TouchableOpacity>
@@ -864,6 +903,9 @@ export default function FortyScoresBoard({
       {errorText ? <Text style={styles.error}>{errorText}</Text> : null}
 
       <View style={styles.table}>
+        {phase === PHASES.PLAYING ? (
+          <Text style={styles.turnBadge} numberOfLines={2}>{turnBanner}</Text>
+        ) : null}
         <View style={styles.trumpBadge}>
           <Text style={styles.trumpBadgeLabel}>{t('board.trump')}</Text>
           <Text style={[styles.trumpBadgeSuit, trumpIsRed && styles.cardRedText]}>
@@ -954,6 +996,73 @@ export default function FortyScoresBoard({
         </View>
       </Modal>
 
+      <Modal visible={showBuried} transparent animationType="fade" onRequestClose={() => setShowBuried(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{t('board.buriedReveal')}</Text>
+            <View style={styles.trickCards}>
+              {buriedCards.map((card, idx) => renderCard(card, { fan: true, index: idx }))}
+            </View>
+            <Text style={styles.buriedTotal}>
+              {t('board.buriedPointsTotal', { points: pointsOfCards(buriedCards) })}
+            </Text>
+            {(phase === PHASES.HAND_COMPLETE || phase === PHASES.MATCH_OVER) ? (
+              <Text style={gs.scoreResult?.buriedBonus > 0 ? styles.bonusWon : styles.bonusLost}>
+                {gs.scoreResult?.buriedBonus > 0
+                  ? t('board.buriedBonusWon', { points: gs.scoreResult.buriedBonus })
+                  : t('board.buriedBonusLost')}
+              </Text>
+            ) : null}
+            <TouchableOpacity style={styles.secondary} onPress={() => setShowBuried(false)}>
+              <Text style={styles.secondaryText}>{t('board.close')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showHistory} transparent animationType="fade" onRequestClose={() => setShowHistory(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{t('board.historyTitle')}</Text>
+            {(gs.trickHistory || []).length > 0 ? (
+              <ScrollView style={styles.historyScroll}>
+                {gs.trickHistory.map((trick) => (
+                  <View key={trick.trickNumber} style={styles.historyRow}>
+                    <View style={styles.historyHeader}>
+                      <Text style={styles.historyTrick}>
+                        {t('board.historyTrickRow', { trick: trick.trickNumber })}
+                      </Text>
+                      <Text style={styles.historyPoints}>
+                        {t('board.pts', { points: trick.points })}
+                      </Text>
+                    </View>
+                    <Text style={styles.historyWinner}>
+                      {playerName(trick.winnerSeat)} · {t(trick.winnerTeam === 'A' ? 'board.teamA' : 'board.teamB')}
+                    </Text>
+                    <Text style={styles.historyRunning}>
+                      {t('board.historyRunning', { points: trick.attackerTotalAfter })}
+                    </Text>
+                    {(trick.plays || []).map((play, idx) => (
+                      <Text
+                        key={`${trick.trickNumber}-${play.seat}-${idx}`}
+                        style={styles.historyPlay}
+                      >
+                        {playerName(play.seat)}: {play.cards.map(historyCardLabel).join(', ')}
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+              </ScrollView>
+            ) : (
+              <Text style={styles.centerHint}>{t('board.historyEmpty')}</Text>
+            )}
+            <TouchableOpacity style={styles.secondary} onPress={() => setShowHistory(false)}>
+              <Text style={styles.secondaryText}>{t('board.close')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={showExit} transparent animationType="fade" onRequestClose={() => setShowExit(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -988,27 +1097,26 @@ const styles = StyleSheet.create({
     backgroundColor: '#1e293b', borderRadius: 20, padding: 12, width: '100%',
     maxWidth: 480, alignSelf: 'center', borderWidth: 1, borderColor: '#374151',
   },
-  boardFullScreen: {
-    maxWidth: '100%', width: '100%', borderRadius: 0,
-    minHeight: Platform.OS === 'web' ? '100vh' : '100%',
-  },
   hud: {
-    flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#0f172a',
-    borderRadius: 10, padding: 10, marginBottom: 8, gap: 8,
+    flexDirection: 'column', backgroundColor: '#0f172a',
+    borderRadius: 10, padding: 10, marginBottom: 8, gap: 6,
   },
   hudInfo: { flex: 1 },
   hudTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
   hudAttackerPoints: { color: '#fbbf24', fontSize: 16, fontWeight: '900', marginTop: 4 },
-  hudActions: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap',
-    justifyContent: 'flex-end', maxWidth: 170,
+  hudRow: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', gap: 6,
+  },
+  hudRowActions: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1,
+  },
+  hudRow2: {
+    flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end',
   },
   hudButton: {
     backgroundColor: '#1e293b', borderWidth: 1, borderColor: '#334155',
     borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5,
-  },
-  hudButtonActive: {
-    backgroundColor: '#dc2626', borderColor: '#fca5a5',
   },
   hudButtonText: { color: '#e2e8f0', fontSize: 11, fontWeight: '700' },
   notice: { color: '#10b981', fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
@@ -1019,42 +1127,43 @@ const styles = StyleSheet.create({
   },
   trumpBadge: {
     position: 'absolute', top: 8, right: 8, zIndex: 20, alignItems: 'center',
-    backgroundColor: 'rgba(15, 23, 42, 0.88)', borderWidth: 1, borderColor: '#10b981',
+    backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#cbd5e1',
     borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.18, shadowRadius: 4, elevation: 3,
   },
-  trumpBadgeLabel: { color: '#10b981', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  trumpBadgeSuit: { color: '#ffffff', fontSize: 26, lineHeight: 28 },
-  trumpBadgeLevel: { color: '#e2e8f0', fontSize: 10, fontWeight: '800' },
+  trumpBadgeLabel: { color: '#475569', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  trumpBadgeSuit: { color: '#0f172a', fontSize: 26, lineHeight: 28 },
+  trumpBadgeLevel: { color: '#0f172a', fontSize: 10, fontWeight: '800' },
   trumpBadgeBy: {
-    color: '#93c5fd', fontSize: 8, fontWeight: '700', marginTop: 2,
+    color: '#475569', fontSize: 8, fontWeight: '700', marginTop: 2,
     maxWidth: 96, textAlign: 'center',
   },
-  trumpBadgeInverted: { color: '#fbbf24', fontSize: 8, fontWeight: '800', marginTop: 2 },
+  trumpBadgeInverted: { color: '#b45309', fontSize: 8, fontWeight: '800', marginTop: 2 },
   northRow: { alignItems: 'center', marginBottom: 6 },
   southRow: { alignItems: 'center', marginTop: 6 },
   middleRow: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
   sidePod: { justifyContent: 'center' },
   center: {
     flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', borderRadius: 12,
-    padding: 8, justifyContent: 'center', minHeight: 170,
+    padding: 8, justifyContent: 'space-between', height: 250, minHeight: 250,
   },
   pod: {
-    width: 88, backgroundColor: '#0f172a', borderRadius: 10, borderWidth: 1,
-    borderColor: '#334155', padding: 6, alignItems: 'center',
+    width: 68, minHeight: 58, backgroundColor: '#0f172a', borderRadius: 10, borderWidth: 1,
+    borderColor: '#334155', padding: 5, alignItems: 'center',
   },
   podActive: { borderColor: '#38bdf8', backgroundColor: '#132238' },
   podTeam: { color: '#60a5fa', fontSize: 9, fontWeight: '800' },
   podName: { color: '#ffffff', fontSize: 11, fontWeight: '700', marginTop: 2 },
-  podMeta: { color: '#9ca3af', fontSize: 9, textAlign: 'center', marginTop: 2 },
   podLevel: { color: '#cbd5e1', fontSize: 9, fontWeight: '700', marginTop: 1 },
   crown: { color: '#fbbf24', fontSize: 10, fontWeight: '800', marginTop: 2 },
   centerTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
   centerHint: { color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 3 },
-  turnBanner: {
-    color: '#fef3c7', backgroundColor: 'rgba(2, 132, 199, 0.35)',
-    borderWidth: 1, borderColor: '#38bdf8', borderRadius: 8,
-    paddingVertical: 6, paddingHorizontal: 8, fontSize: 12,
-    fontWeight: '800', textAlign: 'center', marginVertical: 6,
+  turnBadge: {
+    position: 'absolute', top: 8, left: 8, zIndex: 20, maxWidth: '38%',
+    backgroundColor: 'rgba(15,23,42,0.92)', borderWidth: 1, borderColor: '#38bdf8',
+    borderRadius: 8, paddingVertical: 4, paddingHorizontal: 8,
+    color: '#fef3c7', fontSize: 9, fontWeight: '800', textAlign: 'center',
   },
   dealProgress: { color: '#fbbf24', fontSize: 18, fontWeight: '900', textAlign: 'center' },
   countdown: { color: '#fbbf24', fontSize: 12, fontWeight: '800', textAlign: 'center', marginTop: 2 },
@@ -1111,7 +1220,18 @@ const styles = StyleSheet.create({
   quadrantEast: { alignItems: 'flex-end' },
   quadrantSouth: { alignItems: 'center' },
   quadrantPlay: { alignItems: 'center' },
-  buriedSection: { marginTop: 8, alignItems: 'center' },
+  historyScroll: { maxHeight: 360 },
+  historyRow: {
+    borderTopWidth: 1, borderTopColor: '#334155', paddingVertical: 6,
+  },
+  historyHeader: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+  },
+  historyTrick: { color: '#93c5fd', fontSize: 11, fontWeight: '800' },
+  historyPoints: { color: '#fbbf24', fontSize: 11, fontWeight: '800' },
+  historyWinner: { color: '#e2e8f0', fontSize: 11, fontWeight: '700', marginTop: 2 },
+  historyRunning: { color: '#9ca3af', fontSize: 10, marginTop: 1 },
+  historyPlay: { color: '#cbd5e1', fontSize: 10, marginTop: 1 },
   buriedTitle: { color: '#e2e8f0', fontSize: 10, fontWeight: '800', marginBottom: 4 },
   buriedTotal: { color: '#fbbf24', fontSize: 10, fontWeight: '800', marginTop: 4 },
   bonusWon: { color: '#10b981', fontSize: 10, fontWeight: '800', marginTop: 2, textAlign: 'center' },
@@ -1149,9 +1269,13 @@ const styles = StyleSheet.create({
   cardJokerSmallText: { color: '#334155' },
   cardJokerCornerLabel: { fontSize: 8, lineHeight: 9, fontWeight: '900', letterSpacing: 0.2 },
   cardCorner: { alignItems: 'center', width: 18 },
+  compactCardCorner: { width: 15 },
   cardCornerRank: { color: '#0f172a', fontSize: 13, fontWeight: '900', lineHeight: 14 },
+  compactCornerRank: { fontSize: 11, lineHeight: 12 },
   cardCornerSuit: { color: '#0f172a', fontSize: 12, lineHeight: 13 },
+  compactCornerSuit: { fontSize: 10, lineHeight: 11 },
   cardCenterSymbol: { color: '#0f172a', fontSize: 28, alignSelf: 'center', marginBottom: 6 },
+  compactCenterSymbol: { fontSize: 22 },
   cardCenterJoker: { fontSize: 22, marginBottom: 2 },
   cardRedText: { color: '#dc2626' },
   jokerLabel: {

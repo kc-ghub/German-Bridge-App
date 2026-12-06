@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions, Modal, TextInput } from 'react-native';
 import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
-import useFullScreen from '../../shared/useFullScreen';
 import { supabase } from '../../../supabaseClient';
 import BidWheel from './BidWheel';
 import HandView from './HandView';
@@ -41,10 +40,6 @@ const GameBoard = ({
 }) => {
   const { width } = useWindowDimensions();
   const { t } = useLanguage();
-  const { isFullScreen, toggleFullScreen, exitFullScreen } = useFullScreen();
-
-  // Leaving the table must not strand the lobby in an expanded full screen.
-  useEffect(() => () => { exitFullScreen(); }, [exitFullScreen]);
   const [handAreaWidth, setHandAreaWidth] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showBugModal, setShowBugModal] = useState(false);
@@ -160,7 +155,7 @@ const GameBoard = ({
   };
 
   return (
-    <View style={[styles.cardWide, isFullScreen && styles.cardWideFullScreen]}>
+    <View style={styles.cardWide}>
       <View style={styles.topHUD}>
         <View style={styles.hudLeft}>
           <Text style={styles.hudText}>
@@ -176,14 +171,6 @@ const GameBoard = ({
           </Text>
         </View>
         <View style={styles.hudRight}>
-          <TouchableOpacity
-            style={[styles.hudButton, isFullScreen && styles.hudButtonActive]}
-            onPress={toggleFullScreen}
-          >
-            <Text style={styles.hudButtonText}>
-              {isFullScreen ? t('game.fullscreen.exit') : t('game.fullscreen.enter')}
-            </Text>
-          </TouchableOpacity>
           <LanguageSwitcher compact />
           {isHost && (
             <TouchableOpacity
@@ -777,12 +764,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#374151',
   },
-  cardWideFullScreen: {
-    maxWidth: '100%',
-    width: '100%',
-    borderRadius: 0,
-    minHeight: Platform.OS === 'web' ? '100vh' : '100%',
-  },
   topHUD: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -822,10 +803,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#334155',
-  },
-  hudButtonActive: {
-    backgroundColor: '#dc2626',
-    borderColor: '#fca5a5',
   },
   hudButtonText: {
     color: '#e2e8f0',

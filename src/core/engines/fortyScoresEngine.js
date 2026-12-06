@@ -336,6 +336,7 @@ export function createMatch(options = {}) {
     playedCards: [],
     trickLeaderSeat: null,
     lastTrick: null,
+    trickHistory: [],
     capturedPoints: { A: 0, B: 0 },
     revolution: { usedSeats: [], pendingCallerSeat: null },
     lastFault: null,
@@ -429,6 +430,7 @@ export function startHand(state, options = {}) {
   state.playedCards = [];
   state.trickLeaderSeat = null;
   state.lastTrick = null;
+  state.trickHistory = [];
   state.capturedPoints = { A: 0, B: 0 };
   state.revolution = { usedSeats: [], pendingCallerSeat: null };
   state.lastFault = null;
@@ -736,6 +738,7 @@ function resolveTrick(state) {
   const allCards = state.playedCards.flatMap((play) => play.cards);
   const points = pointsOfCards(allCards);
   const winnerTeam = teamOfSeat(winnerSeat);
+  const handsEmpty = [1, 2, 3, 4].every((seat) => state.hands[seat].length === 0);
 
   state.capturedPoints[winnerTeam] += points;
   state.lastTrick = {
@@ -747,11 +750,22 @@ function resolveTrick(state) {
     leadType: lead.type,
     faulted: Boolean(lead.faulted),
   };
+
+  const attackerTeam = state.bankerTeam ? otherTeam(state.bankerTeam) : null;
+  state.trickHistory.push({
+    trickNumber: state.trickHistory.length + 1,
+    winnerSeat,
+    winnerTeam,
+    points,
+    attackerTotalAfter: attackerTeam ? (state.capturedPoints[attackerTeam] || 0) : 0,
+    isFinalTrick: handsEmpty,
+    plays: state.playedCards.map((play) => ({ seat: play.seat, cards: play.cards })),
+  });
+
   state.playedCards = [];
   state.trickLeaderSeat = winnerSeat;
   state.activeSeat = winnerSeat;
 
-  const handsEmpty = [1, 2, 3, 4].every((seat) => state.hands[seat].length === 0);
   if (handsEmpty) state.phase = PHASES.SCORING;
 
   return winnerSeat;

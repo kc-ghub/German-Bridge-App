@@ -702,6 +702,12 @@ test('throw: void follower playing N trumps wins the throw', () => {
   eq(state.lastTrick.points, 10);
   eq(state.lastTrick.plays.length, 4, 'seat-grouped trick plays stored');
   eq(state.lastTrick.plays[0].cards.length, 2, 'throw lead keeps both cards');
+  eq(state.trickHistory.length, 1, 'trick history recorded');
+  eq(state.trickHistory[0].trickNumber, 1);
+  eq(state.trickHistory[0].winnerSeat, 4);
+  eq(state.trickHistory[0].points, 10);
+  eq(state.trickHistory[0].attackerTotalAfter, 10);
+  eq(state.trickHistory[0].plays.length, 4);
 });
 
 // ── 12. Bombs ────────────────────────────────────────────────────────────────
@@ -926,6 +932,7 @@ test('startHand queues the timed deal and dealAll reaches 12/12/12/12 + 6 kitty'
   eq(state.phase, PHASES.DEALING, 'starts in DEALING');
   eq(state.isOpenBanker, true);
   eq(state.dealtCount, 0);
+  eq(state.trickHistory.length, 0);
   eq(state.hands[1].length, 0);
   eq(state.kitty.length, 6);
 

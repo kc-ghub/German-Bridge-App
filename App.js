@@ -38,6 +38,7 @@ import FortyScoresBoard from './src/features/FortyScores/FortyScoresBoard';
 import { soundManager } from './src/services/soundManager';
 import ScorecardModal from './src/features/Scorecard/ScorecardModal';
 import HowToPlayModal from './src/features/Rules/HowToPlayModal';
+import GameGuideModal from './src/features/Rules/GameGuideModal';
 import { GameBoard } from './src/features/GameBoard';
 import LobbyScreen from './src/features/Lobby/LobbyScreen';
 
@@ -162,7 +163,7 @@ function AppContent() {
   const [roomPasscode, setRoomPasscode] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [roundMode, setRoundMode] = useState('mountain');
-  const [selectedGameType, setSelectedGameType] = useState('german_bridge');
+  const [selectedGameType, setSelectedGameType] = useState('forty_scores');
   const [teamMode, setTeamMode] = useState('assigned');
 
   // Invitee Join Form State (Guest)
@@ -210,6 +211,7 @@ function AppContent() {
   // Scorecard Modal State
   const [showScoreModal, setShowScoreModal] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
+  const [showGuideModal, setShowGuideModal] = useState(false);
   
   // Sound state
   const [isSoundMuted, setIsSoundMuted] = useState(false);
@@ -1562,8 +1564,12 @@ function AppContent() {
   return (
     <ErrorBoundary>
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>{t(`games.${activeGameConfig.id}`)} 🃏</Text>
-      <Text style={styles.subtitle}>{t('app.subtitle')}</Text>
+      {!(currentRoom && currentRoom.status === 'playing') ? (
+        <>
+          <Text style={styles.title}>{t('app.title')} 🃏</Text>
+          <Text style={styles.subtitle}>{t('app.subtitle')}</Text>
+        </>
+      ) : null}
 
       {statusBanner ? (
         <Text style={[
@@ -1623,7 +1629,7 @@ function AppContent() {
         onLeaveTable={handleLeaveTable}
         onExit={handleLeaveTable}
         copyInviteLink={copyInviteLink}
-        onOpenRules={() => setShowRulesModal(true)}
+        onOpenGuide={() => setShowGuideModal(true)}
       />
 
       <ScorecardModal
@@ -1636,6 +1642,11 @@ function AppContent() {
       <HowToPlayModal
         visible={showRulesModal}
         onClose={() => setShowRulesModal(false)}
+      />
+
+      <GameGuideModal
+        visible={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
       />
 
       {currentRoom && currentRoom.status === 'playing' && (

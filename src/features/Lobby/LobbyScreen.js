@@ -48,7 +48,7 @@ export default function LobbyScreen({
   onStartGame,
   onLeaveTable,
   copyInviteLink,
-  onOpenRules
+  onOpenGuide
 }) {
   const { t, language } = useLanguage();
   const [showMemberAuth, setShowMemberAuth] = useState(false);
@@ -157,20 +157,21 @@ export default function LobbyScreen({
 
   return (
     <>
-      <View style={styles.languageBar}>
-        <LanguageSwitcher />
-      </View>
+      {currentRoom?.status !== 'playing' ? (
+        <View style={styles.languageBar}>
+          <LanguageSwitcher />
+        </View>
+      ) : null}
 
       {!userRole && !currentRoom && (
         <View style={styles.card}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
             <Text style={styles.cardTitle}>{t('app.access.title')}</Text>
             <TouchableOpacity
-              onPress={onOpenRules}
+              onPress={onOpenGuide}
               style={{ backgroundColor: '#0f172a', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#334155', flexDirection: 'row', alignItems: 'center', gap: 4 }}
             >
-              <Text style={{ fontSize: 12 }}>📖</Text>
-              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.rules')}</Text>
+              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.gameGuide')}</Text>
             </TouchableOpacity>
           </View>
           <TouchableOpacity style={styles.button} onPress={() => setUserRole('guest')}>
@@ -444,11 +445,10 @@ export default function LobbyScreen({
               ) : null}
             </View>
             <TouchableOpacity
-              onPress={onOpenRules}
+              onPress={onOpenGuide}
               style={{ backgroundColor: '#0f172a', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#334155', flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 10 }}
             >
-              <Text style={{ fontSize: 12 }}>📖</Text>
-              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.rules')}</Text>
+              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.gameGuide')}</Text>
             </TouchableOpacity>
           </View>
 
@@ -504,7 +504,9 @@ export default function LobbyScreen({
                       : t('lobby.seat.vacant', { seat: seatNum })}
                     {isFortyScores ? (
                       <Text style={styles.teamTagText}>
-                        {`  ${t('lobby.seat.teamTag', { team: seatNum % 2 === 1 ? 'A' : 'B' })}`}
+                        {`  ${t('lobby.seat.teamTag', {
+                          team: seatNum % 2 === 1 ? t('board.teamA') : t('board.teamB'),
+                        })}`}
                       </Text>
                     ) : null}
                     {occupied ? (
