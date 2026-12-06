@@ -576,16 +576,7 @@ export default function FortyScoresBoard({
               })}
             </Text>
           ) : (
-            <>
-              <Text style={styles.centerHint}>{t('board.flipHint', { rank: requiredLevel || '—' })}</Text>
-              <TouchableOpacity
-                style={[styles.primary, !flipSelected && styles.disabled]}
-                disabled={!flipSelected}
-                onPress={() => commit((s) => flipTrump(s, mySeat, selected[0]))}
-              >
-                <Text style={styles.primaryText}>{t('board.flip')}</Text>
-              </TouchableOpacity>
-            </>
+            <Text style={styles.centerHint}>{t('board.flipHint', { rank: requiredLevel || '—' })}</Text>
           )}
         </View>
       );
@@ -617,13 +608,6 @@ export default function FortyScoresBoard({
           ) : null}
           <Text style={styles.centerHint}>{t('board.flipHint', { rank: requiredLevel || '—' })}</Text>
           <View style={styles.row}>
-            <TouchableOpacity
-              style={[styles.primary, !flipSelected && styles.disabled]}
-              disabled={!flipSelected}
-              onPress={() => commit((s) => flipTrump(s, mySeat, selected[0]))}
-            >
-              <Text style={styles.primaryText}>{t('board.flip')}</Text>
-            </TouchableOpacity>
             <TouchableOpacity style={styles.secondary} onPress={() => commit((s) => resolveNoFlip(s))}>
               <Text style={styles.secondaryText}>{t('board.noFlip')}</Text>
             </TouchableOpacity>
@@ -674,16 +658,7 @@ export default function FortyScoresBoard({
         <View>
           <Text style={styles.centerTitle}>{t('board.phase.burying')}</Text>
           {isBanker ? (
-            <>
-              <Text style={styles.centerHint}>{t('board.buryHint', { count: buriedCount })}</Text>
-              <TouchableOpacity
-                style={[styles.primary, selected.length !== 6 && styles.disabled]}
-                disabled={selected.length !== 6}
-                onPress={() => commit((s) => buryKitty(s, mySeat, selected))}
-              >
-                <Text style={styles.primaryText}>{t('board.bury')}</Text>
-              </TouchableOpacity>
-            </>
+            <Text style={styles.centerHint}>{t('board.buryHint', { count: buriedCount })}</Text>
           ) : (
             <Text style={styles.centerHint}>{t('board.waiting', { name: t('board.banker') })}</Text>
           )}
@@ -694,7 +669,6 @@ export default function FortyScoresBoard({
     if (phase === PHASES.PLAYING) {
       return (
         <View>
-          <Text style={styles.centerTitle}>{t('board.phase.playing')}</Text>
           {faultPreview ? (
             <Text style={styles.faultBanner}>
               {t('board.fault', {
@@ -732,20 +706,6 @@ export default function FortyScoresBoard({
               {selectionInfo.label}
             </Text>
           ) : null}
-          <View style={styles.row}>
-            <TouchableOpacity
-              style={[styles.primary, (!isMyTurn || selected.length === 0 || !selectionInfo.valid) && styles.disabled]}
-              disabled={!isMyTurn || selected.length === 0 || !selectionInfo.valid || loading}
-              onPress={() => commit((s) => playCards(s, mySeat, selected))}
-            >
-              <Text style={styles.primaryText}>{t('board.play')}</Text>
-            </TouchableOpacity>
-            {selected.length > 0 ? (
-              <TouchableOpacity style={styles.secondary} onPress={() => setSelected([])}>
-                <Text style={styles.secondaryText}>{t('board.clear')}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
         </View>
       );
     }
@@ -847,6 +807,57 @@ export default function FortyScoresBoard({
     return <Text style={styles.centerHint}>{t('board.waiting', { name: '…' })}</Text>;
   };
 
+  const renderFloatingAction = () => {
+    if (mySeat == null) return null;
+
+    if ((phase === PHASES.DEALING || phase === PHASES.TRUMP_FLIP)
+      && !gs.trumpSuit
+      && flipEligible.length > 0) {
+      return (
+        <TouchableOpacity
+          style={[styles.floatingAction, !flipSelected && styles.disabled]}
+          disabled={!flipSelected}
+          onPress={() => commit((s) => flipTrump(s, mySeat, selected[0]))}
+        >
+          <Text style={styles.primaryText}>{t('board.flipTrump')}</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (phase === PHASES.BURYING && isBanker) {
+      return (
+        <TouchableOpacity
+          style={[styles.floatingAction, selected.length !== 6 && styles.disabled]}
+          disabled={selected.length !== 6}
+          onPress={() => commit((s) => buryKitty(s, mySeat, selected))}
+        >
+          <Text style={styles.primaryText}>
+            {t('board.buryCount', { count: selected.length })}
+          </Text>
+        </TouchableOpacity>
+      );
+    }
+
+    if (phase === PHASES.PLAYING && isMyTurn) {
+      return (
+        <TouchableOpacity
+          style={[
+            styles.floatingAction,
+            (selected.length === 0 || !selectionInfo.valid || loading) && styles.disabled,
+          ]}
+          disabled={selected.length === 0 || !selectionInfo.valid || loading}
+          onPress={() => commit((s) => playCards(s, mySeat, selected))}
+        >
+          <Text style={styles.primaryText}>{t('board.playSelected')}</Text>
+        </TouchableOpacity>
+      );
+    }
+
+    return null;
+  };
+
+  const floatingAction = renderFloatingAction();
+
   const trumpIsRed = gs.trumpSuit === 'H' || gs.trumpSuit === 'D';
   const lastTrick = gs.lastTrick;
 
@@ -929,6 +940,9 @@ export default function FortyScoresBoard({
           <View style={styles.sidePod}>{pod(nextSeat(mySeat || 1))}</View>
         </View>
         <View style={styles.southRow}>{pod(mySeat || 1)}</View>
+        {floatingAction ? (
+          <View style={styles.floatingActionSlot}>{floatingAction}</View>
+        ) : null}
       </View>
 
       <View style={styles.handSection}>
@@ -1142,6 +1156,28 @@ const styles = StyleSheet.create({
   trumpBadgeInverted: { color: '#b45309', fontSize: 8, fontWeight: '800', marginTop: 2 },
   northRow: { alignItems: 'center', marginBottom: 6 },
   southRow: { alignItems: 'center', marginTop: 6 },
+  floatingActionSlot: {
+    position: 'absolute',
+    bottom: 8,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 40,
+    elevation: 10,
+  },
+  floatingAction: {
+    backgroundColor: '#10b981',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 24,
+    minWidth: 180,
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.35,
+    shadowRadius: 5,
+    elevation: 10,
+  },
   middleRow: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
   sidePod: { justifyContent: 'center' },
   center: {
