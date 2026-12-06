@@ -277,6 +277,42 @@ function AppContent() {
     }
   };
 
+  // Ensures every authenticated user (existing or newly registered) has a
+  // public.profiles row, because room_players.user_id references profiles(id).
+  const ensureProfile = async (authUser, preferredNickname = '') => {
+    if (!authUser?.id) return '';
+
+    let resolvedNickname = (preferredNickname || '').trim()
+      || (authUser.user_metadata?.nickname || '').trim()
+      || (authUser.email ? authUser.email.split('@')[0] : '')
+      || 'Player';
+
+    try {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('nickname')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      resolvedNickname = (profile?.nickname || '').trim() || resolvedNickname;
+
+      const { error } = await supabase
+        .from('profiles')
+        .upsert(
+          { id: authUser.id, nickname: resolvedNickname },
+          { onConflict: 'id' },
+        );
+
+      if (error) {
+        console.warn('Profile upsert failed:', error.message);
+      }
+    } catch (err) {
+      console.warn('Profile upsert error:', err?.message || err);
+    }
+
+    return resolvedNickname;
+  };
+
   // Applies a signed-in, non-anonymous user to local state.
   // Never signs the user out or demotes them.
   const applyAuthenticatedUser = async (authUser) => {
@@ -285,22 +321,9 @@ function AppContent() {
     setIsAnonymous(false);
     setAuthenticatedEmail(authUser.email || '');
 
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('nickname')
-      .eq('id', authUser.id)
-      .maybeSingle();
-
-    // Fall back to the nickname captured at sign-up so email-confirmed members
-    // keep their Display Nickname on first sign-in.
-    const resolvedNickname = (profile?.nickname || '').trim()
-      || (authUser.user_metadata?.nickname || '').trim();
-
+    const resolvedNickname = await ensureProfile(authUser);
     if (resolvedNickname) {
       setNickname(prev => (prev.trim() ? prev : resolvedNickname));
-      if (!profile?.nickname) {
-        await supabase.from('profiles').upsert({ id: authUser.id, nickname: resolvedNickname });
-      }
     }
   };
 
@@ -698,7 +721,7 @@ function AppContent() {
 
       if (data?.session && data?.user) {
         // Confirm email = OFF: the account is live immediately.
-        await supabase.from('profiles').upsert({ id: data.user.id, nickname: cleanNickname });
+        await ensureProfile(data.user, cleanNickname);
         await applyAuthenticatedUser(data.user);
         return { ok: true, email: data.user.email || cleanEmail };
       }
@@ -799,6 +822,12 @@ function AppContent() {
       setErrorLog(t('app.err.passcodeFormat'));
       return;
     }
+
+    // Guarantee the profiles FK exists before create_quick_room inserts seats.
+    await ensureProfile(
+      { id: userId, email: authenticatedEmail, user_metadata: { nickname: nickname.trim() } },
+      nickname.trim(),
+    );
 
     await runWithLoading(async () => {
       const effectiveMaxPlayers = selectedGameType === 'forty_scores' ? 4 : parseInt(maxPlayers, 10);
@@ -946,7 +975,12 @@ function AppContent() {
         throw new Error(t('app.err.passcodeIncorrect'));
       }
 
-      await supabase.from('profiles').upsert({ id: userId, nickname: nickname.trim() });
+      await supabase
+        .from('profiles')
+        .upsert(
+          { id: userId, nickname: nickname.trim() || 'Player' },
+          { onConflict: 'id' },
+        );
 
       saveSession('active_game_session', {
         roomId: room.id,
