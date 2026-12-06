@@ -885,11 +885,12 @@ function AppContent() {
   const handleFortyScoresCommit = async (nextState, mutator = null, baseVersion = null) => {
     if (!currentRoom?.id || !nextState) return { ok: false, error: 'no room' };
     const roomId = currentRoom.id;
-    const expectedVersion = baseVersion ?? (
+    let expectedVersion = baseVersion ?? (
       typeof nextState.version === 'number' ? nextState.version - 1 : null
     );
+    let candidate = nextState;
 
-    setCurrentRoom((prev) => (prev ? { ...prev, game_state: nextState } : prev));
+    setCurrentRoom((prev) => (prev ? { ...prev, game_state: candidate } : prev));
 
     const casWrite = async (state, version) => {
       let query = supabase
@@ -900,42 +901,43 @@ function AppContent() {
       return query.select('id, game_state');
     };
 
-    const { data, error } = await casWrite(nextState, expectedVersion);
-    if (error) {
-      setErrorLog(error.message);
-      return { ok: false, error: error.message };
+    // Initial attempt + up to 3 rebase retries. A 400 ms deal tick can win the
+    // race, but the player's action is re-applied to the latest state.
+    for (let attempt = 0; attempt <= 3; attempt += 1) {
+      const { data, error } = await casWrite(candidate, expectedVersion);
+      if (error) {
+        setErrorLog(error.message);
+        return { ok: false, error: error.message };
+      }
+
+      if (data && data.length > 0) return { ok: true };
+
+      if (attempt === 3 || !mutator) {
+        return { ok: false, error: 'state changed' };
+      }
+
+      const { data: latest, error: fetchErr } = await supabase
+        .from('rooms')
+        .select('id, game_state')
+        .eq('id', roomId)
+        .maybeSingle();
+      if (fetchErr || !latest?.game_state) {
+        return { ok: false, error: fetchErr?.message || 'state changed' };
+      }
+
+      setCurrentRoom((prev) => (prev ? { ...prev, game_state: latest.game_state } : prev));
+
+      const rebased = JSON.parse(JSON.stringify(latest.game_state));
+      try {
+        candidate = mutator(rebased) || rebased;
+      } catch {
+        return { ok: false, error: 'state changed' };
+      }
+
+      expectedVersion = latest.game_state.version;
+      setCurrentRoom((prev) => (prev ? { ...prev, game_state: candidate } : prev));
     }
 
-    if (data && data.length > 0) return { ok: true };
-
-    // Another client won the race: rebase the action on the latest snapshot.
-    const { data: latest, error: fetchErr } = await supabase
-      .from('rooms')
-      .select('id, game_state')
-      .eq('id', roomId)
-      .maybeSingle();
-    if (fetchErr || !latest?.game_state) {
-      return { ok: false, error: fetchErr?.message || 'state changed' };
-    }
-
-    setCurrentRoom((prev) => (prev ? { ...prev, game_state: latest.game_state } : prev));
-    if (!mutator) return { ok: false, error: 'state changed' };
-
-    const rebased = JSON.parse(JSON.stringify(latest.game_state));
-    let replay;
-    try {
-      replay = mutator(rebased) || rebased;
-    } catch {
-      return { ok: false, error: 'state changed' };
-    }
-
-    const replayBase = latest.game_state.version;
-    const { data: replayData, error: replayErr } = await casWrite(replay, replayBase);
-    if (replayErr) return { ok: false, error: replayErr.message };
-    if (replayData?.length > 0) {
-      setCurrentRoom((prev) => (prev ? { ...prev, game_state: replay } : prev));
-      return { ok: true };
-    }
     return { ok: false, error: 'state changed' };
   };
 

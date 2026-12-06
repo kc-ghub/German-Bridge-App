@@ -57,6 +57,7 @@ export default function FortyScoresBoard({
   const [showBuried, setShowBuried] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [scoringRevealed, setScoringRevealed] = useState(true);
+  const [flipPending, setFlipPending] = useState(false);
   const [dealNonce, setDealNonce] = useState(0);
   const [heldTrick, setHeldTrick] = useState(null);
   const [faultPreview, setFaultPreview] = useState(null);
@@ -101,6 +102,7 @@ export default function FortyScoresBoard({
 
   const dealInFlight = useRef(false);
   const userInFlight = useRef(false);
+  const flipPendingRef = useRef(false);
   const pendingCommitRef = useRef(null);
   const prevPhaseRef = useRef(phase);
   const prevDealt = useRef(0);
@@ -221,6 +223,22 @@ export default function FortyScoresBoard({
     if (gs.trumpSuit) setSelected([]);
   }, [gs.trumpSuit]);
 
+  // Dealing must not reset the player's chosen flip card while it is still held.
+  useEffect(() => {
+    if ((phase !== PHASES.DEALING && phase !== PHASES.TRUMP_FLIP) || gs.trumpSuit) return;
+    const handIds = new Set((gs.hands?.[mySeat] || []).map((card) => card.id));
+    setSelected((prev) => {
+      const next = prev.filter((id) => handIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [gs.dealtCount, gs.hands, gs.trumpSuit, mySeat, phase]);
+
+  useEffect(() => {
+    if (!gs.trumpSuit) return;
+    flipPendingRef.current = false;
+    setFlipPending(false);
+  }, [gs.trumpSuit]);
+
   useEffect(() => {
     if (!saveNotice) return undefined;
     const id = setTimeout(() => setSaveNotice(''), 2600);
@@ -318,6 +336,18 @@ export default function FortyScoresBoard({
     }
   };
 
+  const handleFlipTrump = async () => {
+    if (flipPendingRef.current || gs.trumpSuit || !flipSelected) return;
+    flipPendingRef.current = true;
+    setFlipPending(true);
+    try {
+      await commit((s) => flipTrump(s, mySeat, selected[0]));
+    } finally {
+      flipPendingRef.current = false;
+      setFlipPending(false);
+    }
+  };
+
   const toggleCard = (id) => {
     soundManager.playCardSelect?.();
     setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -402,14 +432,14 @@ export default function FortyScoresBoard({
   // Host-paced dealing: one card every 400 ms, synced through rooms.game_state.
   useEffect(() => {
     if (!canDriveDeal || phase !== PHASES.DEALING) return undefined;
-    if (userActionBusy) return undefined;
+    if (userActionBusy || flipPending) return undefined;
     if ((gs.dealtCount || 0) >= 48) return undefined;
     const timer = setTimeout(async () => {
       await commit((s) => dealNextCard(s), { background: true });
       setDealNonce((n) => n + 1);
     }, 400);
     return () => clearTimeout(timer);
-  }, [canDriveDeal, phase, gs.dealtCount, dealNonce, userActionBusy]);
+  }, [canDriveDeal, phase, gs.dealtCount, dealNonce, userActionBusy, flipPending]);
 
   // Host auto-resolves the flip window when the countdown expires.
   useEffect(() => {
@@ -555,6 +585,24 @@ export default function FortyScoresBoard({
   const turnBanner = isMyTurn
     ? (played.length === 0 ? t('board.turn.yourLead') : t('board.turn.yourPlay'))
     : t('board.turn.waiting', { name: playerName(nextToAct) });
+
+  const topTurnText = (() => {
+    if (phase === PHASES.PLAYING) return turnBanner;
+    if (phase === PHASES.DEALING) {
+      return `${t('board.phase.dealing')}\n${t('board.dealing.progress', { dealt: gs.dealtCount || 0 })}`;
+    }
+    if (phase === PHASES.TRUMP_FLIP) {
+      return `${t('board.phase.flip')}${flipSecondsLeft != null
+        ? `\n${t('board.flipCountdown', { seconds: flipSecondsLeft })}`
+        : ''}`;
+    }
+    if (phase === PHASES.BURYING) return `${t('board.phase.burying')}\n${buriedCount}/6`;
+    if (phase === PHASES.REVOLUTION) return t('board.phase.revolution');
+    if (phase === PHASES.SCORING) return t('board.phase.scoring');
+    if (phase === PHASES.HAND_COMPLETE) return t('board.phase.complete');
+    if (phase === PHASES.MATCH_OVER) return t('board.phase.over');
+    return t('board.phase.dealing');
+  })();
 
   const renderCenter = () => {
     if (mySeat == null) {
@@ -815,9 +863,10 @@ export default function FortyScoresBoard({
       && flipEligible.length > 0) {
       return (
         <TouchableOpacity
-          style={[styles.floatingAction, !flipSelected && styles.disabled]}
-          disabled={!flipSelected}
-          onPress={() => commit((s) => flipTrump(s, mySeat, selected[0]))}
+          style={[styles.floatingAction, (!flipSelected || flipPending) && styles.disabled]}
+          disabled={!flipSelected || flipPending}
+          onPress={handleFlipTrump}
+          hitSlop={{ top: 10, bottom: 10, left: 14, right: 14 }}
         >
           <Text style={styles.primaryText}>{t('board.flipTrump')}</Text>
         </TouchableOpacity>
@@ -914,26 +963,32 @@ export default function FortyScoresBoard({
       {errorText ? <Text style={styles.error}>{errorText}</Text> : null}
 
       <View style={styles.table}>
-        {phase === PHASES.PLAYING ? (
-          <Text style={styles.turnBadge} numberOfLines={2}>{turnBanner}</Text>
-        ) : null}
-        <View style={styles.trumpBadge}>
-          <Text style={styles.trumpBadgeLabel}>{t('board.trump')}</Text>
-          <Text style={[styles.trumpBadgeSuit, trumpIsRed && styles.cardRedText]}>
-            {gs.trumpSuit ? (SUIT_SYMBOL[gs.trumpSuit] || gs.trumpSuit) : '—'}
-          </Text>
-          <Text style={styles.trumpBadgeLevel}>{t('board.handLevel')} {gs.handLevel || '—'}</Text>
-          <Text style={styles.trumpBadgeBy}>
-            {gs.flippedBySeat
-              ? t('board.flippedBy', { name: playerName(gs.flippedBySeat) })
-              : (gs.trumpSuit ? t('board.trumpFromKitty') : '')}
-          </Text>
-          {gs.isKittyInvertedBanker ? (
-            <Text style={styles.trumpBadgeInverted}>{t('board.inverted')}</Text>
-          ) : null}
+        <View style={styles.topRow}>
+          <View style={styles.turnCard}>
+            <Text style={styles.turnCardText} numberOfLines={4}>{topTurnText}</Text>
+          </View>
+          <View style={styles.northSlot}>
+            {pod(partnerSeat(mySeat || 1))}
+          </View>
+          <View style={styles.trumpCard}>
+            <Text style={styles.trumpCardLabel}>{t('board.trump')}</Text>
+            <Text style={[styles.trumpCardSuit, trumpIsRed && styles.cardRedText]}>
+              {gs.trumpSuit ? (SUIT_SYMBOL[gs.trumpSuit] || gs.trumpSuit) : '—'}
+            </Text>
+            <Text style={styles.trumpCardLevel}>
+              {t('board.handLevel')} {gs.handLevel || '—'}
+            </Text>
+            <Text style={styles.trumpCardBy}>
+              {gs.flippedBySeat
+                ? t('board.flippedBy', { name: playerName(gs.flippedBySeat) })
+                : (gs.trumpSuit ? t('board.trumpFromKitty') : '')}
+            </Text>
+            {gs.isKittyInvertedBanker ? (
+              <Text style={styles.trumpCardInverted}>{t('board.inverted')}</Text>
+            ) : null}
+          </View>
         </View>
 
-        <View style={styles.northRow}>{pod(partnerSeat(mySeat || 1))}</View>
         <View style={styles.middleRow}>
           <View style={styles.sidePod}>{pod(nextSeat(partnerSeat(mySeat || 1)))}</View>
           <View style={styles.center}>{renderCenter()}</View>
@@ -1139,22 +1194,35 @@ const styles = StyleSheet.create({
     position: 'relative', overflow: 'hidden', backgroundColor: '#0b4d34', borderRadius: 18,
     borderWidth: 2, borderColor: '#10b981', padding: 8,
   },
-  trumpBadge: {
-    position: 'absolute', top: 8, right: 8, zIndex: 20, alignItems: 'center',
-    backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#cbd5e1',
-    borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10,
+  topRow: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'stretch', gap: 6, marginBottom: 6,
+  },
+  turnCard: {
+    width: 88, minHeight: 82, backgroundColor: 'rgba(15,23,42,0.92)',
+    borderWidth: 1, borderColor: '#38bdf8', borderRadius: 10, padding: 6,
+    justifyContent: 'center', alignItems: 'center',
+  },
+  turnCardText: {
+    color: '#fef3c7', fontSize: 11, fontWeight: '800',
+    lineHeight: 15, textAlign: 'center',
+  },
+  northSlot: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  trumpCard: {
+    width: 88, minHeight: 82, backgroundColor: '#ffffff',
+    borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 10, padding: 6,
+    justifyContent: 'center', alignItems: 'center',
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.18, shadowRadius: 4, elevation: 3,
   },
-  trumpBadgeLabel: { color: '#475569', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
-  trumpBadgeSuit: { color: '#0f172a', fontSize: 26, lineHeight: 28 },
-  trumpBadgeLevel: { color: '#0f172a', fontSize: 10, fontWeight: '800' },
-  trumpBadgeBy: {
-    color: '#475569', fontSize: 8, fontWeight: '700', marginTop: 2,
-    maxWidth: 96, textAlign: 'center',
+  trumpCardLabel: { color: '#475569', fontSize: 8, fontWeight: '900', letterSpacing: 0.5 },
+  trumpCardSuit: { color: '#0f172a', fontSize: 24, lineHeight: 26 },
+  trumpCardLevel: { color: '#0f172a', fontSize: 9, fontWeight: '800' },
+  trumpCardBy: {
+    color: '#475569', fontSize: 7, fontWeight: '700',
+    textAlign: 'center', marginTop: 1,
   },
-  trumpBadgeInverted: { color: '#b45309', fontSize: 8, fontWeight: '800', marginTop: 2 },
-  northRow: { alignItems: 'center', marginBottom: 6 },
+  trumpCardInverted: { color: '#b45309', fontSize: 7, fontWeight: '800', marginTop: 1 },
   southRow: { alignItems: 'center', marginTop: 6 },
   floatingActionSlot: {
     position: 'absolute',
@@ -1169,9 +1237,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#10b981',
     borderRadius: 10,
     paddingVertical: 10,
-    paddingHorizontal: 24,
+    paddingHorizontal: 22,
+    minHeight: 44,
     minWidth: 180,
     alignItems: 'center',
+    justifyContent: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.35,
@@ -1195,12 +1265,6 @@ const styles = StyleSheet.create({
   crown: { color: '#fbbf24', fontSize: 10, fontWeight: '800', marginTop: 2 },
   centerTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
   centerHint: { color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 3 },
-  turnBadge: {
-    position: 'absolute', top: 8, left: 8, zIndex: 20, maxWidth: '38%',
-    backgroundColor: 'rgba(15,23,42,0.92)', borderWidth: 1, borderColor: '#38bdf8',
-    borderRadius: 8, paddingVertical: 4, paddingHorizontal: 8,
-    color: '#fef3c7', fontSize: 9, fontWeight: '800', textAlign: 'center',
-  },
   dealProgress: { color: '#fbbf24', fontSize: 18, fontWeight: '900', textAlign: 'center' },
   countdown: { color: '#fbbf24', fontSize: 12, fontWeight: '800', textAlign: 'center', marginTop: 2 },
   trumpDeclared: {
