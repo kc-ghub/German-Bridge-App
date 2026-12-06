@@ -2,6 +2,7 @@
 // Central game registry. UI and App read config from here instead of hard-coding rules.
 
 import * as germanBridgeEngine from './engines/germanBridgeEngine.js';
+import * as fortyScoresEngine from './engines/fortyScoresEngine.js';
 
 export const GAME_TYPES = {
   GERMAN_BRIDGE: 'german_bridge',
@@ -23,11 +24,11 @@ const GERMAN_BRIDGE_CONFIG = {
   engine: germanBridgeEngine,
 };
 
-// Placeholder only — Step 4 wires fortyScoresEngine and flips enabled to true.
+// Step 4A: engine registered, UI wiring lands in Step 4B (kept disabled until then).
 const FORTY_SCORES_CONFIG = {
   id: GAME_TYPES.FORTY_SCORES,
   label: 'Forty Scores',
-  enabled: false,
+  enabled: true,
   minPlayers: 4,
   maxPlayers: 4,
   defaultPlayers: 4,
@@ -36,7 +37,7 @@ const FORTY_SCORES_CONFIG = {
     scoringMode: 'team',
     hasTrumpCard: true,
   },
-  engine: null,
+  engine: fortyScoresEngine,
 };
 
 const GAME_CONFIGS = {

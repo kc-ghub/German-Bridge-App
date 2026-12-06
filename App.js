@@ -32,6 +32,9 @@ import {
   getPlayerSeat
 } from './src/core/gameEngine';
 import { getGameConfig } from './src/core/gameRegistry';
+import { LanguageProvider, useLanguage } from './src/i18n/LanguageContext';
+import { createMatch as createFortyMatch, startHand as startFortyHand } from './src/core/engines/fortyScoresEngine.js';
+import FortyScoresBoard from './src/features/FortyScores/FortyScoresBoard';
 import { soundManager } from './src/services/soundManager';
 import ScorecardModal from './src/features/Scorecard/ScorecardModal';
 import HowToPlayModal from './src/features/Rules/HowToPlayModal';
@@ -101,6 +104,14 @@ const getSession = (key) => {
   };
 
 export default function App() {
+  return (
+    <LanguageProvider>
+      <AppContent />
+    </LanguageProvider>
+  );
+}
+
+function AppContent() {
   // Web PWA viewport & overscroll protection
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -138,6 +149,7 @@ export default function App() {
 
   // Screen dimensions
   const { width: windowWidth } = useWindowDimensions();
+  const { t } = useLanguage();
 
   // Session & User State
   const [userId, setUserId] = useState(null);
@@ -150,6 +162,8 @@ export default function App() {
   const [roomPasscode, setRoomPasscode] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [roundMode, setRoundMode] = useState('mountain');
+  const [selectedGameType, setSelectedGameType] = useState('german_bridge');
+  const [teamMode, setTeamMode] = useState('assigned');
 
   // Invitee Join Form State (Guest)
   const [joinRoomCode, setJoinRoomCode] = useState('');
@@ -173,12 +187,16 @@ export default function App() {
 
   // Client-side eligibility only — the RPC re-verifies against auth.users.
   const liveGameState = currentRoom?.game_state;
+  const isFortyScoresRoom = currentRoom?.game_type === 'forty_scores';
+  const saveBlockedPhase = isFortyScoresRoom
+    ? liveGameState?.phase === 'MATCH_OVER'
+    : liveGameState?.phase === 'game_over';
   const canSaveGame = Boolean(
     currentRoom?.id &&
     currentRoom.host_id === userId &&
     !isAnonymous &&
     liveGameState?.phase &&
-    liveGameState.phase !== 'game_over' &&
+    !saveBlockedPhase &&
     (liveGameState.players?.length || 0) > 0 &&
     liveGameState.players.every(p => p.is_anonymous === false)
   );
@@ -243,7 +261,14 @@ export default function App() {
       const hasGameStateChanged = JSON.stringify(latestRoom.game_state) !== JSON.stringify(currentRoomRef.current?.game_state);
 
       if (hasStatusChanged || hasGameStateChanged) {
-        setCurrentRoom(latestRoom);
+        setCurrentRoom((prev) => {
+          const prevVersion = prev?.game_state?.version;
+          const nextVersion = latestRoom?.game_state?.version;
+          if (typeof prevVersion === 'number' && typeof nextVersion === 'number' && nextVersion < prevVersion) {
+            return prev;
+          }
+          return latestRoom;
+        });
       }
     } catch {
       // Ignore transient network errors
@@ -332,7 +357,7 @@ export default function App() {
           }
         }
     } catch (err) {
-      setErrorLog(`Session initialization failed: ${err.message}`);
+      setErrorLog(t('app.err.sessionInit', { message: err.message }));
     }
   }
   initSession();
@@ -428,8 +453,8 @@ export default function App() {
     channelRef.current = channel;
 
     channel.on('presence', { event: 'sync' }, () => {
-      // Freeze seating roster once match is active to prevent mid-game seat shifting
-      if (currentRoom?.status && currentRoom.status !== 'lobby') return;
+      // Freeze seating roster once match is active to prevent mid-game seat shifting.
+      if (currentRoomRef.current?.status !== 'lobby') return;
 
       const state = channel.presenceState();
       const activeList = [];
@@ -450,7 +475,7 @@ export default function App() {
         nickname: p.nickname,
         seat_number: idx + 1,
         is_anonymous: p.is_anonymous ?? true,
-        is_host: p.is_host
+        is_host: currentRoomRef.current?.host_id === p.user_id
       }));
 
       setPlayers(mappedSeats);
@@ -464,7 +489,20 @@ export default function App() {
     }, (payload) => {
       if (isLeavingRef.current) return;
       if (payload.new) {
-        setCurrentRoom(payload.new);
+        setCurrentRoom((prev) => {
+          const prevVersion = prev?.game_state?.version;
+          const nextVersion = payload.new?.game_state?.version;
+          if (typeof prevVersion === 'number' && typeof nextVersion === 'number') {
+            if (nextVersion < prevVersion) return prev;
+            if (
+              nextVersion === prevVersion
+              && JSON.stringify(payload.new.game_state) !== JSON.stringify(prev.game_state)
+            ) {
+              return prev;
+            }
+          }
+          return payload.new;
+        });
       }
     });
 
@@ -475,7 +513,7 @@ export default function App() {
       filter: `id=eq.${currentRoom.id}`
     }, () => {
       if (isLeavingRef.current) return;
-      alert('The table was closed by the host.');
+      alert(t('app.alert.tableClosed'));
       saveSession('active_game_session', null);
       setCurrentRoom(null);
       setUserRole(null);
@@ -613,7 +651,7 @@ export default function App() {
   const handleMemberSignIn = async (email, password) => {
     const cleanEmail = (email || '').trim();
     if (!cleanEmail || !password) {
-      return { ok: false, error: 'Please enter both email and password.' };
+      return { ok: false, error: t('app.err.emailPassword') };
     }
     setLoading(true);
     setStatusBanner(null);
@@ -623,7 +661,7 @@ export default function App() {
         password,
       });
       if (error) throw error;
-      if (!data?.user) throw new Error('Sign-in did not return a user.');
+      if (!data?.user) throw new Error(t('app.err.signinNoUser'));
       await applyAuthenticatedUser(data.user);
       return { ok: true, email: data.user.email || cleanEmail };
     } catch (err) {
@@ -638,10 +676,10 @@ export default function App() {
     const cleanEmail = (email || '').trim();
     const cleanNickname = (displayNickname || '').trim();
     if (!cleanEmail || !password || !cleanNickname) {
-      return { ok: false, error: 'Please fill in nickname, email and password.' };
+      return { ok: false, error: t('app.err.signupFields') };
     }
     if (password.length < 6) {
-      return { ok: false, error: 'Password must be at least 6 characters.' };
+      return { ok: false, error: t('app.err.passwordLength') };
     }
     setLoading(true);
     setStatusBanner(null);
@@ -664,7 +702,7 @@ export default function App() {
       }
 
       // Confirm email = ON: no session until the link is clicked.
-      setStatusBanner({ type: 'success', message: 'Confirmation link sent! Check your inbox, then sign in.' });
+      setStatusBanner({ type: 'success', message: t('app.ok.verifySent') });
       return { ok: false, needsVerification: true, email: cleanEmail };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
@@ -697,7 +735,7 @@ export default function App() {
 
   const handleMemberResendVerification = async (email) => {
     const cleanEmail = (email || '').trim();
-    if (!cleanEmail) return { ok: false, error: 'Enter your email address first.' };
+    if (!cleanEmail) return { ok: false, error: t('app.err.emailFirst') };
     setLoading(true);
     try {
       const { error } = await supabase.auth.resend({
@@ -706,7 +744,7 @@ export default function App() {
         options: { emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined },
       });
       if (error) throw error;
-      return { ok: true, message: 'Verification email resent. Check your inbox or spam folder.' };
+      return { ok: true, message: t('app.ok.verifyResent') };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
       return { ok: false, error: err.message };
@@ -717,14 +755,14 @@ export default function App() {
 
   const handleMemberForgotPassword = async (email) => {
     const cleanEmail = (email || '').trim();
-    if (!cleanEmail) return { ok: false, error: 'Enter your email address first.' };
+    if (!cleanEmail) return { ok: false, error: t('app.err.emailFirst') };
     setLoading(true);
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
       });
       if (error) throw error;
-      return { ok: true, message: 'Password reset link sent if an account exists for this email.' };
+      return { ok: true, message: t('app.ok.resetSent') };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
       return { ok: false, error: err.message };
@@ -748,28 +786,39 @@ export default function App() {
   const handleCreateRoom = async () => {
     isLeavingRef.current = false;
     if (isAnonymous) {
-      setErrorLog('Please sign in or create a Member account to host a table.');
+      setErrorLog(t('app.err.hostMemberOnly'));
       return;
     }
     if (!nickname.trim()) {
-      setErrorLog('Please enter your host nickname.');
+      setErrorLog(t('app.err.hostNickname'));
       return;
     }
     if (roomPasscode.length !== 4 || isNaN(roomPasscode)) {
-      setErrorLog('Passcode must be exactly 4 numeric digits (e.g. 4321).');
+      setErrorLog(t('app.err.passcodeFormat'));
       return;
     }
 
     await runWithLoading(async () => {
+      const effectiveMaxPlayers = selectedGameType === 'forty_scores' ? 4 : parseInt(maxPlayers, 10);
       const { data: room, error } = await supabase.rpc('create_quick_room', {
         p_host_id: userId,
         p_nickname: nickname.trim() || 'Host',
         p_passcode: roomPasscode.trim(),
-        p_max_players: parseInt(maxPlayers, 10),
-        p_round_mode: roundMode
+        p_max_players: effectiveMaxPlayers,
+        p_round_mode: selectedGameType === 'forty_scores' ? 'mountain' : roundMode,
       });
 
       if (error) throw error;
+
+      let lobbyGameState = null;
+      if (selectedGameType === 'forty_scores') {
+        lobbyGameState = { teamMode, seatAssignments: { [userId]: 1 } };
+        const { error: typeErr } = await supabase
+          .from('rooms')
+          .update({ game_type: 'forty_scores', game_state: lobbyGameState })
+          .eq('id', room.id);
+        if (typeErr) throw typeErr;
+      }
 
       saveSession('active_game_session', {
         roomId: room.id,
@@ -777,24 +826,102 @@ export default function App() {
         role: 'host'
       });
 
-      setCurrentRoom(room);
+      setCurrentRoom({
+        ...room,
+        game_type: selectedGameType,
+        max_players: effectiveMaxPlayers,
+        ...(lobbyGameState ? { game_state: lobbyGameState } : {}),
+      });
     });
+  };
+
+  const handleUpdateSeatAssignments = async (nextAssignments) => {
+    if (!currentRoom?.id || currentRoom.game_type !== 'forty_scores') return;
+    if (currentRoom.status !== 'lobby') return;
+    const nextGameState = {
+      ...(currentRoom.game_state || {}),
+      teamMode: currentRoom.game_state?.teamMode || teamMode,
+      seatAssignments: nextAssignments,
+    };
+    setCurrentRoom((prev) => (prev ? { ...prev, game_state: nextGameState } : prev));
+    const { error } = await supabase
+      .from('rooms')
+      .update({ game_state: nextGameState })
+      .eq('id', currentRoom.id);
+    if (error) setErrorLog(error.message);
+  };
+
+  const handleFortyScoresCommit = async (nextState, mutator = null, baseVersion = null) => {
+    if (!currentRoom?.id || !nextState) return { ok: false, error: 'no room' };
+    const roomId = currentRoom.id;
+    const expectedVersion = baseVersion ?? (
+      typeof nextState.version === 'number' ? nextState.version - 1 : null
+    );
+
+    setCurrentRoom((prev) => (prev ? { ...prev, game_state: nextState } : prev));
+
+    const casWrite = async (state, version) => {
+      let query = supabase
+        .from('rooms')
+        .update({ game_state: state })
+        .eq('id', roomId);
+      if (version != null) query = query.eq('game_state->>version', String(version));
+      return query.select('id, game_state');
+    };
+
+    const { data, error } = await casWrite(nextState, expectedVersion);
+    if (error) {
+      setErrorLog(error.message);
+      return { ok: false, error: error.message };
+    }
+
+    if (data && data.length > 0) return { ok: true };
+
+    // Another client won the race: rebase the action on the latest snapshot.
+    const { data: latest, error: fetchErr } = await supabase
+      .from('rooms')
+      .select('id, game_state')
+      .eq('id', roomId)
+      .maybeSingle();
+    if (fetchErr || !latest?.game_state) {
+      return { ok: false, error: fetchErr?.message || 'state changed' };
+    }
+
+    setCurrentRoom((prev) => (prev ? { ...prev, game_state: latest.game_state } : prev));
+    if (!mutator) return { ok: false, error: 'state changed' };
+
+    const rebased = JSON.parse(JSON.stringify(latest.game_state));
+    let replay;
+    try {
+      replay = mutator(rebased) || rebased;
+    } catch {
+      return { ok: false, error: 'state changed' };
+    }
+
+    const replayBase = latest.game_state.version;
+    const { data: replayData, error: replayErr } = await casWrite(replay, replayBase);
+    if (replayErr) return { ok: false, error: replayErr.message };
+    if (replayData?.length > 0) {
+      setCurrentRoom((prev) => (prev ? { ...prev, game_state: replay } : prev));
+      return { ok: true };
+    }
+    return { ok: false, error: 'state changed' };
   };
 
   // 6. Invitee Joins Game Table
   const handleJoinRoom = async () => {
     isLeavingRef.current = false;
     if (!nickname.trim()) {
-      setErrorLog('Please enter your nickname.');
+      setErrorLog(t('app.err.guestNickname'));
       return;
     }
     const cleanCode = joinRoomCode.trim().toUpperCase();
     if (!cleanCode || !joinPasscode.trim()) {
-      setErrorLog('Please enter both Table Code and Passcode.');
+      setErrorLog(t('app.err.joinFields'));
       return;
     }
     if (!/^[A-Z0-9]{3,4}$/.test(cleanCode)) {
-      setErrorLog('Table Code must be 3-4 alphanumeric characters (e.g. K7M2).');
+      setErrorLog(t('app.err.joinCodeFormat'));
       return;
     }
 
@@ -806,15 +933,15 @@ export default function App() {
         .maybeSingle();
 
       if (roomError || !room) {
-        throw new Error(`Room ${cleanCode} does not exist.`);
+        throw new Error(t('app.err.roomMissing', { code: cleanCode }));
       }
 
       if (room.status !== 'lobby') {
-        throw new Error('This game table has already started or is closed.');
+        throw new Error(t('app.err.roomStarted'));
       }
 
       if (room.passcode !== joinPasscode.trim()) {
-        throw new Error('Incorrect table passcode.');
+        throw new Error(t('app.err.passcodeIncorrect'));
       }
 
       await supabase.from('profiles').upsert({ id: userId, nickname: nickname.trim() });
@@ -873,16 +1000,16 @@ export default function App() {
     const inviteUrl = `${window.location?.origin || 'http://localhost:8081'}/?room=${currentRoom.id}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(inviteUrl);
-      alert(`Invite link copied to clipboard:\n${inviteUrl}`);
+      alert(t('app.alert.inviteCopied', { url: inviteUrl }));
     } else {
-      Alert.alert('Invite Link', inviteUrl);
+      Alert.alert(t('app.alert.inviteTitle'), inviteUrl);
     }
   };
 
 // 9. Host Action: Start Game Session (Randomize Round 1 Lead)
   const handleStartGame = async () => {
     if (currentRoom?.saved_game_id && !resumedSavedGame) {
-      setErrorLog('Saved match is still loading. Please wait a moment and try again.');
+      setErrorLog(t('app.err.savedStillLoading'));
       return;
     }
 
@@ -892,7 +1019,7 @@ export default function App() {
         expectedIds.length > 0 &&
         expectedIds.every(pid => players.some(p => p.user_id === pid));
       if (!everyoneSeated) {
-        setErrorLog('All original players must be seated before resuming.');
+        setErrorLog(t('app.err.notAllSeated'));
         return;
       }
       setLoading(true);
@@ -917,6 +1044,86 @@ export default function App() {
           .eq('id', currentRoom.id);
         if (updateErr) throw updateErr;
         setCurrentRoom(prev => (prev ? { ...prev, status: 'playing', game_state: resumedSavedGame.game_state } : prev));
+      } catch (err) {
+        setErrorLog(err.message);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (currentRoom.game_type === 'forty_scores') {
+      if (players.length !== 4) {
+        setErrorLog(t('app.err.fortyNeedsFour'));
+        return;
+      }
+      setLoading(true);
+      setErrorLog('');
+      try {
+        const activeTeamMode = currentRoom.game_state?.teamMode || teamMode || 'assigned';
+        let seatedPlayers;
+
+        if (activeTeamMode === 'random') {
+          const shuffled = [...players];
+          for (let i = shuffled.length - 1; i > 0; i -= 1) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+          }
+          seatedPlayers = shuffled.map((p, idx) => ({ ...p, seat_number: idx + 1 }));
+        } else {
+          const assignments = currentRoom.game_state?.seatAssignments || {};
+          const slots = [null, null, null, null];
+          const used = new Set();
+          players.forEach((p) => {
+            const seat = assignments[p.user_id];
+            if (Number.isInteger(seat) && seat >= 1 && seat <= 4 && !slots[seat - 1]) {
+              slots[seat - 1] = p;
+              used.add(p.user_id);
+            }
+          });
+          players.forEach((p) => {
+            if (used.has(p.user_id)) return;
+            const open = slots.findIndex((slot) => slot === null);
+            if (open !== -1) {
+              slots[open] = p;
+              used.add(p.user_id);
+            }
+          });
+          seatedPlayers = slots
+            .map((p, idx) => (p ? { ...p, seat_number: idx + 1 } : null))
+            .filter(Boolean);
+        }
+
+        const dealerSeat = Math.floor(Math.random() * 4) + 1;
+        const fortyState = startFortyHand(
+          createFortyMatch({ dealerSeat }),
+          { dealerSeat, isOpenBanker: true },
+        );
+        fortyState.players = seatedPlayers.map((p) => ({
+          ...p,
+          is_anonymous: p.is_anonymous ?? true,
+        }));
+
+        const playerRows = seatedPlayers.map((p) => ({
+          room_id: currentRoom.id,
+          user_id: p.user_id,
+          seat_number: p.seat_number,
+          status: 'active',
+        }));
+
+        await supabase.from('room_players').delete().eq('room_id', currentRoom.id);
+        const { error: insertErr } = await supabase.from('room_players').insert(playerRows);
+        if (insertErr) throw insertErr;
+
+        const { error: updateErr } = await supabase
+          .from('rooms')
+          .update({ status: 'playing', game_state: fortyState })
+          .eq('id', currentRoom.id);
+        if (updateErr) throw updateErr;
+
+        setCurrentRoom((prev) => (prev
+          ? { ...prev, status: 'playing', game_state: fortyState }
+          : prev));
       } catch (err) {
         setErrorLog(err.message);
       } finally {
@@ -998,15 +1205,17 @@ export default function App() {
   // Persist the live match through the hardened RPC.
   const handleSaveGame = async () => {
     const gsNow = currentRoom?.game_state;
-    if (!currentRoom?.id || !gsNow) return { ok: false, error: 'No active match to save.' };
+    if (!currentRoom?.id || !gsNow) return { ok: false, error: t('app.err.noMatchToSave') };
     if (!canSaveGame) {
-      return { ok: false, error: 'All players must be logged-in Members to save this match.' };
+      return { ok: false, error: t('app.err.saveMembersOnly') };
     }
     setLoading(true);
     try {
       const { data: savedGameId, error } = await supabase.rpc('save_game_snapshot', {
         p_room_id: currentRoom.id,
-        p_title: `${activeGameConfig.label} • R${gsNow.roundNumber}/${gsNow.totalRounds}`,
+        p_title: isFortyScoresRoom
+          ? `${t('games.forty_scores')} • Team A ${gsNow.teams.A.level} vs Team B ${gsNow.teams.B.level}`
+          : `${activeGameConfig.label} • R${gsNow.roundNumber}/${gsNow.totalRounds}`,
         p_game_type: activeGameConfig.id,
         p_player_ids: gsNow.players.map(p => p.user_id),
         p_game_state: gsNow,
@@ -1029,7 +1238,7 @@ export default function App() {
       const { error } = await supabase.from('saved_games').delete().eq('id', savedGame.id);
       if (error) throw error;
       setSavedGames(prev => prev.filter(g => g.id !== savedGame.id));
-      setStatusBanner({ type: 'success', message: 'Saved match deleted.' });
+      setStatusBanner({ type: 'success', message: t('app.ok.savedDeleted') });
       return { ok: true };
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
@@ -1060,13 +1269,36 @@ export default function App() {
       });
       if (error) throw error;
 
+      let lobbyGameState = null;
+      if (savedGame.game_type === 'forty_scores') {
+        const savedPlayers = savedGame.game_state?.players || [];
+        lobbyGameState = {
+          teamMode: 'assigned',
+          seatAssignments: Object.fromEntries(
+            savedPlayers.map((p) => [p.user_id, p.seat_number]),
+          ),
+          resume: true,
+        };
+      }
+
+      const linkPatch = {
+        saved_game_id: savedGame.id,
+        game_type: savedGame.game_type,
+        ...(lobbyGameState ? { game_state: lobbyGameState } : {}),
+      };
       const { error: linkErr } = await supabase
         .from('rooms')
-        .update({ saved_game_id: savedGame.id, game_type: savedGame.game_type })
+        .update(linkPatch)
         .eq('id', room.id);
       if (linkErr) throw linkErr;
 
-      setCurrentRoom({ ...room, saved_game_id: savedGame.id, game_type: savedGame.game_type, passcode });
+      setCurrentRoom({
+        ...room,
+        saved_game_id: savedGame.id,
+        game_type: savedGame.game_type,
+        passcode,
+        ...(lobbyGameState ? { game_state: lobbyGameState } : {}),
+      });
       saveSession('active_game_session', { roomId: room.id, nickname: nickname.trim(), role: 'host' });
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
@@ -1320,7 +1552,7 @@ export default function App() {
       console.error('handleNextRound error:', err);
       setErrorLog(err.message);
       if (typeof window !== 'undefined') {
-        window.alert('Error starting next round: ' + err.message);
+        window.alert(t('app.alert.nextRound', { message: err.message }));
       }
     } finally {
       setLoading(false);
@@ -1330,8 +1562,8 @@ export default function App() {
   return (
     <ErrorBoundary>
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      <Text style={styles.title}>German Bridge 🃏</Text>
-      <Text style={styles.subtitle}>Private Invitation Game Desk</Text>
+      <Text style={styles.title}>{t(`games.${activeGameConfig.id}`)} 🃏</Text>
+      <Text style={styles.subtitle}>{t('app.subtitle')}</Text>
 
       {statusBanner ? (
         <Text style={[
@@ -1374,6 +1606,12 @@ export default function App() {
         onMemberSignOut={handleMemberSignOut}
         onResendVerification={handleMemberResendVerification}
         onForgotPassword={handleMemberForgotPassword}
+        selectedGameType={selectedGameType}
+        setSelectedGameType={setSelectedGameType}
+        teamMode={teamMode}
+        setTeamMode={setTeamMode}
+        onUpdateSeatAssignments={handleUpdateSeatAssignments}
+        onBackToHome={() => { setUserRole(null); setStatusBanner(null); }}
         savedGames={savedGames}
         savedGamesLoading={savedGamesLoading}
         resumedSavedGame={resumedSavedGame}
@@ -1401,6 +1639,20 @@ export default function App() {
       />
 
       {currentRoom && currentRoom.status === 'playing' && (
+        currentRoom.game_type === 'forty_scores' ? (
+          <FortyScoresBoard
+            currentRoom={currentRoom}
+            userId={userId}
+            loading={loading}
+            canSaveGame={canSaveGame}
+            isSoundMuted={isSoundMuted}
+            setIsSoundMuted={setIsSoundMuted}
+            onSaveGame={handleSaveGame}
+            onCommit={handleFortyScoresCommit}
+            onLeaveTable={handleLeaveTable}
+            onExit={handleLeaveTable}
+          />
+        ) : (
         <GameBoard
           currentRoom={currentRoom}
           gameType={activeGameConfig.id}
@@ -1433,6 +1685,7 @@ export default function App() {
           onSaveGame={handleSaveGame}
           onOpenRules={() => setShowRulesModal(true)}
         />
+        )
       )}
     </ScrollView>
     </ErrorBoundary>

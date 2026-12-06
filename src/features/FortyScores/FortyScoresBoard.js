@@ -1,0 +1,1191 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
+} from 'react-native';
+import {
+  PHASES,
+  TRUMP,
+  teamOfSeat,
+  partnerSeat,
+  nextSeat,
+  sortHand,
+  pointsOfCards,
+  isJoker,
+  effectiveSuit,
+  isBomb,
+  flipTrump,
+  resolveNoFlip,
+  beginBurying,
+  buryKitty,
+  callRevolution,
+  answerRevolution,
+  playCards,
+  scoreHand,
+  startNextHand,
+  dealNextCard,
+} from '../../core/engines/fortyScoresEngine.js';
+import { soundManager } from '../../services/soundManager';
+import LanguageSwitcher from '../../i18n/LanguageSwitcher';
+import { useLanguage } from '../../i18n/LanguageContext';
+import useFullScreen from '../../shared/useFullScreen';
+
+const SUIT_SYMBOL = { S: '♠', H: '♥', D: '♦', C: '♣' };
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+export default function FortyScoresBoard({
+  currentRoom,
+  userId,
+  loading,
+  canSaveGame,
+  isSoundMuted,
+  setIsSoundMuted,
+  onSaveGame,
+  onCommit,
+  onLeaveTable,
+  onExit,
+}) {
+  const { t, language } = useLanguage();
+  const { width } = useWindowDimensions();
+  const { isFullScreen, toggleFullScreen, exitFullScreen } = useFullScreen();
+
+  // Leaving the table must not strand the lobby in an expanded full screen.
+  useEffect(() => () => { exitFullScreen(); }, [exitFullScreen]);
+
+  const [selected, setSelected] = useState([]);
+  const [errorText, setErrorText] = useState('');
+  const [saveNotice, setSaveNotice] = useState('');
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [userActionBusy, setUserActionBusy] = useState(false);
+  const [showRules, setShowRules] = useState(false);
+  const [showExit, setShowExit] = useState(false);
+  const [showLastTrick, setShowLastTrick] = useState(false);
+  const [dealNonce, setDealNonce] = useState(0);
+  const [heldTrick, setHeldTrick] = useState(null);
+  const [faultPreview, setFaultPreview] = useState(null);
+  const [now, setNow] = useState(Date.now());
+  const [stallNow, setStallNow] = useState(Date.now());
+
+  const gs = currentRoom?.game_state || {};
+  const phase = gs.phase;
+  const players = gs.players || [];
+  const myPlayer = players.find((p) => p.user_id === userId);
+  const mySeat = myPlayer?.seat_number ?? null;
+  const myTeam = mySeat ? teamOfSeat(mySeat) : null;
+  const bankerSeat = gs.bankerSeat ?? null;
+  const bankerTeam = gs.bankerTeam ?? null;
+  const attackerTeam = bankerTeam ? (bankerTeam === 'A' ? 'B' : 'A') : null;
+  const isHost = currentRoom?.host_id === userId;
+  const isBanker = mySeat != null && mySeat === bankerSeat;
+  const isAttacker = mySeat != null && myTeam !== bankerTeam;
+
+  // Fallback driver: if the host stalls mid-deal or at the flip deadline,
+  // the lowest-seated player keeps the match moving (CAS prevents duplicates).
+  const dealSeats = players.map((p) => p.seat_number).sort((a, b) => a - b);
+  const canDriveDeal = isHost || (
+    mySeat != null
+    && mySeat === dealSeats[0]
+    && (
+      (phase === PHASES.DEALING && stallNow - (gs.lastDealAt || 0) > 2500)
+      || (phase === PHASES.TRUMP_FLIP && gs.flipDeadlineAt
+        && stallNow - gs.flipDeadlineAt > 3000)
+    )
+  );
+  const myHand = sortHand(gs.hands?.[mySeat] || [], gs.trumpSuit, gs.handLevel);
+  const played = gs.playedCards || [];
+  const nextToAct = phase === PHASES.PLAYING
+    ? (gs.activeSeat ?? (played.length === 0
+      ? gs.trickLeaderSeat
+      : nextSeat(played[played.length - 1].seat)))
+    : null;
+
+  const gsRef = useRef(gs);
+  gsRef.current = gs;
+
+  const dealInFlight = useRef(false);
+  const userInFlight = useRef(false);
+  const pendingCommitRef = useRef(null);
+  const prevPhaseRef = useRef(phase);
+  const prevDealt = useRef(0);
+  const prevTurn = useRef(null);
+  const prevLastTrickKey = useRef(null);
+  const faultTimer = useRef(null);
+  const autoNoFlipRef = useRef(false);
+
+  const playerName = (seat) => players.find((p) => p.seat_number === seat)?.nickname
+    || t('app.seat', { seat });
+
+  const isTrumpCard = (card) => Boolean(gs.trumpSuit)
+    && mySeat != null
+    && effectiveSuit(card, gs, mySeat) === TRUMP;
+
+  const trumpCount = myHand.filter((card) => isTrumpCard(card)).length;
+  const firstSideIndex = trumpCount < myHand.length ? trumpCount : -1;
+
+  const exposed = myHand.length > 12
+    ? Math.max(14, Math.floor((Math.min(width, 440) - 40 - 54) / Math.max(1, myHand.length - 1)))
+    : 30;
+  const overlap = myHand.length > 1 ? -(54 - Math.min(30, exposed)) : 0;
+
+  const selectedCards = selected
+    .map((id) => myHand.find((card) => card.id === id))
+    .filter(Boolean);
+
+  const requiredLevel = gs.isOpenBanker ? gs.teams?.[myTeam]?.level : gs.handLevel;
+  const flipEligible = !gs.trumpSuit
+    ? myHand.filter((card) => card.rank === requiredLevel)
+    : [];
+  const flipSelected = selected.length === 1 && flipEligible.some((c) => c.id === selected[0]);
+  const eligibleIds = !gs.trumpSuit && (phase === PHASES.DEALING || phase === PHASES.TRUMP_FLIP)
+    ? new Set(flipEligible.map((card) => card.id))
+    : new Set();
+
+  const pendingCaller = gs.revolution?.pendingCallerSeat ?? null;
+  const canCallRevolution = phase === PHASES.REVOLUTION
+    && isAttacker
+    && !pendingCaller
+    && !gs.revolution?.usedSeats?.includes(mySeat)
+    && pointsOfCards(myHand) === 0;
+  const iAmPartnerOfCaller = pendingCaller != null && mySeat === partnerSeat(pendingCaller);
+  const isMyTurn = phase === PHASES.PLAYING && mySeat != null && mySeat === nextToAct;
+  const buriedCount = phase === PHASES.BURYING && isBanker ? selected.length : 0;
+
+  const flipSecondsLeft = gs.flipDeadlineAt
+    ? Math.max(0, Math.ceil((gs.flipDeadlineAt - now) / 1000))
+    : null;
+
+  const activeTrickPoints = heldTrick && played.length === 0
+    ? (heldTrick.points || 0)
+    : pointsOfCards(played.flatMap((play) => play.cards));
+
+  let selectionInfo = { valid: false, label: '' };
+  if (selectedCards.length > 0) {
+    if (played.length === 0) {
+      if (selectedCards.length === 1) {
+        selectionInfo = { valid: true, label: t('board.selection.single') };
+      } else if (selectedCards.length === 4 && isBomb(selectedCards, gs)) {
+        selectionInfo = { valid: true, label: t('board.selection.bomb') };
+      } else {
+        const suit = effectiveSuit(selectedCards[0], gs, mySeat);
+        const sameSuit = selectedCards.every((card) => effectiveSuit(card, gs, mySeat) === suit);
+        if (sameSuit && suit !== TRUMP) {
+          selectionInfo = {
+            valid: true,
+            label: t('board.selection.throw', { count: selectedCards.length }),
+          };
+        } else {
+          selectionInfo = { valid: false, label: t('board.selection.invalid') };
+        }
+      }
+    } else {
+      const lead = played[0];
+      const ledSuit = effectiveSuit(lead.cards[0], gs, lead.seat);
+      const hasSuit = myHand.some((card) => effectiveSuit(card, gs, mySeat) === ledSuit);
+      const pickedSuit = effectiveSuit(selectedCards[0], gs, mySeat);
+      const countOk = selectedCards.length === lead.cards.length;
+      const suitOk = lead.type !== 'SINGLE' || !hasSuit || pickedSuit === ledSuit;
+      selectionInfo = countOk && suitOk
+        ? { valid: true, label: t('board.selection.cards', { count: selectedCards.length }) }
+        : { valid: false, label: t('board.selection.invalid') };
+    }
+  }
+
+  useEffect(() => {
+    const prev = prevPhaseRef.current;
+    prevPhaseRef.current = phase;
+    const inFlipWindow = (value) => value === PHASES.DEALING || value === PHASES.TRUMP_FLIP;
+    // Keep the selected flip card while dealing hands off to the flip window.
+    if (inFlipWindow(prev) && inFlipWindow(phase)) return;
+    setSelected([]);
+  }, [phase]);
+
+  useEffect(() => {
+    setSelected([]);
+  }, [gs.handNumber]);
+
+  useEffect(() => {
+    if (phase === PHASES.PLAYING) setSelected([]);
+  }, [gs.activeSeat, played.length, phase]);
+
+  // Trump is locked in: drop the flip selection and its gold highlights.
+  useEffect(() => {
+    if (gs.trumpSuit) setSelected([]);
+  }, [gs.trumpSuit]);
+
+  useEffect(() => {
+    if (!saveNotice) return undefined;
+    const id = setTimeout(() => setSaveNotice(''), 2600);
+    return () => clearTimeout(id);
+  }, [saveNotice]);
+
+  useEffect(() => {
+    setNow(Date.now());
+  }, [phase, gs.dealtCount]);
+
+  // Drives the host-stall fallback clock while dealing / in the flip window.
+  useEffect(() => {
+    if (phase !== PHASES.DEALING && phase !== PHASES.TRUMP_FLIP) return undefined;
+    const id = setInterval(() => setStallNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== PHASES.TRUMP_FLIP || !gs.flipDeadlineAt) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [phase, gs.flipDeadlineAt]);
+
+  useEffect(() => {
+    if (phase !== PHASES.TRUMP_FLIP) autoNoFlipRef.current = false;
+  }, [phase]);
+
+  const commit = async (mutator, options = {}) => {
+    const { background = false } = options;
+
+    if (background) {
+      // Background deal ticks yield to any in-flight user action.
+      if (dealInFlight.current || userInFlight.current) return;
+      dealInFlight.current = true;
+    } else {
+      // User actions never wait for a deal tick and are never dropped.
+      if (userInFlight.current) {
+        pendingCommitRef.current = mutator;
+        return;
+      }
+      userInFlight.current = true;
+      setUserActionBusy(true);
+    }
+
+    setErrorText('');
+    const base = clone(gsRef.current);
+    const next = clone(base);
+    try {
+      mutator(next);
+    } catch (err) {
+      soundManager.playInvalidPlayReject?.();
+      setErrorText(String(err.message || err).replace(/^[A-Z_]+:\s*/, ''));
+      if (background) {
+        dealInFlight.current = false;
+      } else {
+        userInFlight.current = false;
+        setUserActionBusy(false);
+      }
+      return;
+    }
+
+    const runWithTimeout = (promise) => {
+      let timer;
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(t('app.err.stateChanged'))), 10000);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
+
+    try {
+      const res = await runWithTimeout(onCommit(next, mutator, base.version));
+      if (res && res.ok === false) {
+        if (!background) setErrorText(t('app.err.stateChanged'));
+        return;
+      }
+      if (!background) setSelected([]);
+
+      const beforeHand = (base.hands?.[mySeat] || []).length;
+      const afterHand = (next.hands?.[mySeat] || []).length;
+      if (mySeat != null && afterHand < beforeHand) soundManager.playCardThrow?.();
+    } catch (err) {
+      if (!background) setErrorText(err.message);
+    } finally {
+      if (background) {
+        dealInFlight.current = false;
+      } else {
+        userInFlight.current = false;
+        setUserActionBusy(false);
+        const pending = pendingCommitRef.current;
+        pendingCommitRef.current = null;
+        if (pending) commit(pending);
+      }
+    }
+  };
+
+  const toggleCard = (id) => {
+    soundManager.playCardSelect?.();
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleSave = async () => {
+    if (saveBusy) return;
+    setSaveBusy(true);
+    const res = await onSaveGame();
+    setSaveBusy(false);
+    setSaveNotice(res?.ok ? t('board.saved') : (res?.error || t('game.saveNotice.failed')));
+  };
+
+  // Sounds
+  useEffect(() => {
+    if ((gs.dealtCount || 0) > prevDealt.current) soundManager.playDealTick?.();
+    prevDealt.current = gs.dealtCount || 0;
+  }, [gs.dealtCount]);
+
+  useEffect(() => {
+    const key = gs.lastTrick ? JSON.stringify(gs.lastTrick) : null;
+    if (!key) {
+      prevLastTrickKey.current = null;
+      setHeldTrick(null);
+      return undefined;
+    }
+    if (key !== prevLastTrickKey.current) {
+      setHeldTrick(gs.lastTrick);
+      setFaultPreview(null);
+      soundManager.playTrickWin?.();
+      const cardsPerPlay = gs.lastTrick?.plays?.[0]?.cards?.length || 1;
+      const holdMs = Math.min(5000, 2000 + Math.max(0, cardsPerPlay - 1) * 750);
+      const timer = setTimeout(() => setHeldTrick(null), holdMs);
+      prevLastTrickKey.current = key;
+      return () => clearTimeout(timer);
+    }
+    prevLastTrickKey.current = key;
+    return undefined;
+  }, [gs.lastTrick]);
+
+  useEffect(() => {
+    if (played.length > 0) setHeldTrick(null);
+  }, [played.length]);
+
+  useEffect(() => {
+    const fault = gs.lastFault;
+    if (!fault || fault.id == null) return undefined;
+    setFaultPreview(fault);
+    soundManager.playInvalidPlayReject?.();
+    if (faultTimer.current) clearTimeout(faultTimer.current);
+    faultTimer.current = setTimeout(() => setFaultPreview(null), 3000);
+    return () => {
+      if (faultTimer.current) clearTimeout(faultTimer.current);
+    };
+  }, [gs.lastFault?.id]);
+
+  useEffect(() => {
+    if (phase === PHASES.PLAYING && nextToAct === mySeat && prevTurn.current !== mySeat) {
+      soundManager.playYourTurn?.();
+    }
+    prevTurn.current = phase === PHASES.PLAYING ? nextToAct : null;
+  }, [nextToAct, phase, mySeat]);
+
+  useEffect(() => {
+    if (phase === PHASES.SCORING) soundManager.playRoundComplete?.();
+    if (phase === PHASES.MATCH_OVER) soundManager.playVictory?.();
+  }, [phase]);
+
+  // Host-paced dealing: one card every 400 ms, synced through rooms.game_state.
+  useEffect(() => {
+    if (!canDriveDeal || phase !== PHASES.DEALING) return undefined;
+    if (userActionBusy) return undefined;
+    if ((gs.dealtCount || 0) >= 48) return undefined;
+    const timer = setTimeout(async () => {
+      await commit((s) => dealNextCard(s), { background: true });
+      setDealNonce((n) => n + 1);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [canDriveDeal, phase, gs.dealtCount, dealNonce, userActionBusy]);
+
+  // Host auto-resolves the flip window when the countdown expires.
+  useEffect(() => {
+    if (!canDriveDeal || phase !== PHASES.TRUMP_FLIP || !gs.flipDeadlineAt) return;
+    if (flipSecondsLeft > 0) return;
+    if (autoNoFlipRef.current) return;
+    autoNoFlipRef.current = true;
+    commit((s) => resolveNoFlip(s));
+  }, [canDriveDeal, phase, gs.flipDeadlineAt, flipSecondsLeft]);
+
+  const teamLabel = (seat) => t(teamOfSeat(seat) === 'A' ? 'board.teamA' : 'board.teamB');
+
+  const renderCard = (card, options = {}) => {
+    const {
+      selectable = false, inHand = false, index = 0, fan = false,
+    } = options;
+    const isSelected = selected.includes(card.id);
+    const joker = isJoker(card);
+    const isBigJoker = card.rank === 'JOKER_BIG';
+    const corner = joker ? (isBigJoker ? '★' : '☆') : card.rank;
+    const suitSymbol = joker ? (isBigJoker ? '👑' : '🃏') : (SUIT_SYMBOL[card.suit] || '');
+    const red = !joker && (card.suit === 'H' || card.suit === 'D');
+    const trump = inHand && isTrumpCard(card);
+    const eligible = eligibleIds.has(card.id);
+    const gap = inHand && index === firstSideIndex && firstSideIndex > 0;
+    const jokerCornerLabel = joker
+      ? (language === 'zh-TW'
+        ? (isBigJoker ? '大王' : '小王')
+        : (isBigJoker ? 'BIG' : 'GREY'))
+      : null;
+
+    return (
+      <TouchableOpacity
+        key={card.id}
+        onPress={() => selectable && toggleCard(card.id)}
+        disabled={!selectable}
+        activeOpacity={0.9}
+        style={[
+          styles.playingCard,
+          trump && styles.playingCardTrump,
+          eligible && styles.playingCardEligible,
+          joker && (isBigJoker ? styles.cardJokerBig : styles.cardJokerSmall),
+          isSelected && styles.playingCardSelected,
+          !inHand && styles.trickCard,
+          !inHand && fan && index > 0 && { marginLeft: -20, zIndex: index + 1 },
+          inHand && {
+            marginLeft: index === 0 ? 0 : (gap ? 8 : overlap),
+            zIndex: isSelected ? 99 : index + 1,
+          },
+        ]}
+      >
+        <View style={styles.cardCorner}>
+          <Text
+            style={[
+              styles.cardCornerRank,
+              red && styles.cardRedText,
+              joker && (isBigJoker ? styles.cardJokerBigText : styles.cardJokerSmallText),
+            ]}
+          >
+            {corner}
+          </Text>
+          <Text
+            style={[
+              joker ? styles.cardJokerCornerLabel : styles.cardCornerSuit,
+              red && styles.cardRedText,
+              joker && (isBigJoker ? styles.cardJokerBigText : styles.cardJokerSmallText),
+            ]}
+          >
+            {joker ? jokerCornerLabel : suitSymbol}
+          </Text>
+        </View>
+        <Text
+          style={[
+            styles.cardCenterSymbol,
+            joker && styles.cardCenterJoker,
+            red && styles.cardRedText,
+          ]}
+        >
+          {suitSymbol}
+        </Text>
+        {joker ? (
+          <Text style={[styles.jokerLabel, isBigJoker ? styles.jokerLabelBig : styles.jokerLabelSmall]}>
+            JOKER
+          </Text>
+        ) : null}
+        {trump && !joker ? <Text style={styles.trumpTag}>{t('board.trumpTag')}</Text> : null}
+        {card.revealed ? <Text style={styles.revealedDot}>•</Text> : null}
+      </TouchableOpacity>
+    );
+  };
+
+  const trickSeatFor = (quadrant) => {
+    const base = mySeat || 1;
+    if (quadrant === 'south') return base;
+    if (quadrant === 'north') return partnerSeat(base);
+    if (quadrant === 'east') return nextSeat(base);
+    return nextSeat(partnerSeat(base));
+  };
+
+  const trickPlayView = (quadrant) => {
+    const seat = trickSeatFor(quadrant);
+    const source = heldTrick && played.length === 0 ? (heldTrick.plays || []) : played;
+    const play = source.find((entry) => entry.seat === seat);
+    if (!play) return null;
+    const cards = faultPreview && faultPreview.seat === seat
+      ? faultPreview.attemptedCards
+      : play.cards;
+    return (
+      <View style={styles.quadrantPlay}>
+        <Text style={styles.trickSeat} numberOfLines={1}>{playerName(seat)}</Text>
+        <View style={styles.trickCards}>
+          {cards.map((card, idx) => renderCard(card, { fan: true, index: idx }))}
+        </View>
+      </View>
+    );
+  };
+
+  const pod = (seat) => {
+    if (seat == null) return <View style={styles.pod} />;
+    const player = players.find((p) => p.seat_number === seat);
+    const active = phase === PHASES.PLAYING && nextToAct === seat;
+    return (
+      <View style={[styles.pod, active && styles.podActive]}>
+        <Text style={styles.podTeam}>{teamLabel(seat)}</Text>
+        <Text style={styles.podName} numberOfLines={1}>{player?.nickname || t('app.player')}</Text>
+        <Text style={styles.podMeta}>
+          {t('app.seat', { seat })} • {t('board.cards', { count: gs.hands?.[seat]?.length || 0 })}
+        </Text>
+        <Text style={styles.podLevel}>
+          {t('board.levelShort', { level: gs.teams?.[teamOfSeat(seat)]?.level || '—' })}
+        </Text>
+        {bankerSeat === seat ? <Text style={styles.crown}>👑 {t('board.banker')}</Text> : null}
+      </View>
+    );
+  };
+
+  const turnBanner = isMyTurn
+    ? (played.length === 0 ? t('board.turn.yourLead') : t('board.turn.yourPlay'))
+    : t('board.turn.waiting', { name: playerName(nextToAct) });
+
+  const renderCenter = () => {
+    if (mySeat == null) {
+      return <Text style={styles.centerTitle}>{t('board.notSeated')}</Text>;
+    }
+
+    if (phase === PHASES.DEALING) {
+      const dealt = gs.dealtCount || 0;
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.dealing')}</Text>
+          <Text style={styles.dealProgress}>{t('board.dealing.progress', { dealt })}</Text>
+          {gs.trumpSuit ? (
+            <Text style={styles.trumpDeclared}>
+              {t('board.trumpDeclared', {
+                name: playerName(gs.flippedBySeat),
+                suit: SUIT_SYMBOL[gs.trumpSuit] || gs.trumpSuit,
+                level: gs.handLevel || '—',
+              })}
+            </Text>
+          ) : (
+            <>
+              <Text style={styles.centerHint}>{t('board.flipHint', { rank: requiredLevel || '—' })}</Text>
+              <TouchableOpacity
+                style={[styles.primary, !flipSelected && styles.disabled]}
+                disabled={!flipSelected}
+                onPress={() => commit((s) => flipTrump(s, mySeat, selected[0]))}
+              >
+                <Text style={styles.primaryText}>{t('board.flip')}</Text>
+              </TouchableOpacity>
+            </>
+          )}
+        </View>
+      );
+    }
+
+    if (phase === PHASES.TRUMP_FLIP && gs.trumpSuit) {
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.flip')}</Text>
+          <Text style={styles.trumpDeclared}>
+            {t('board.trumpDeclared', {
+              name: playerName(gs.flippedBySeat),
+              suit: SUIT_SYMBOL[gs.trumpSuit] || gs.trumpSuit,
+              level: gs.handLevel || '—',
+            })}
+          </Text>
+        </View>
+      );
+    }
+
+    if (phase === PHASES.TRUMP_FLIP) {
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.flip')}</Text>
+          {flipSecondsLeft != null ? (
+            <Text style={styles.countdown}>
+              {t('board.flipCountdown', { seconds: flipSecondsLeft })}
+            </Text>
+          ) : null}
+          <Text style={styles.centerHint}>{t('board.flipHint', { rank: requiredLevel || '—' })}</Text>
+          <View style={styles.row}>
+            <TouchableOpacity
+              style={[styles.primary, !flipSelected && styles.disabled]}
+              disabled={!flipSelected}
+              onPress={() => commit((s) => flipTrump(s, mySeat, selected[0]))}
+            >
+              <Text style={styles.primaryText}>{t('board.flip')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.secondary} onPress={() => commit((s) => resolveNoFlip(s))}>
+              <Text style={styles.secondaryText}>{t('board.noFlip')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+
+    if (phase === PHASES.REVOLUTION) {
+      const revealed = (gs.kitty || []).find((c) => c.revealed);
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.revolution')}</Text>
+          {gs.isKittyInvertedBanker && revealed ? (
+            <Text style={styles.centerHint}>{t('board.kittyRevealed', { suit: revealed.suit })}</Text>
+          ) : null}
+          {pendingCaller != null ? (
+            <Text style={styles.centerHint}>{t('board.revolutionPending', { seat: pendingCaller })}</Text>
+          ) : null}
+          {iAmPartnerOfCaller ? (
+            <View style={styles.row}>
+              <TouchableOpacity style={styles.primary} onPress={() => commit((s) => answerRevolution(s, mySeat, true))}>
+                <Text style={styles.primaryText}>{t('board.approve')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.secondary} onPress={() => commit((s) => answerRevolution(s, mySeat, false))}>
+                <Text style={styles.secondaryText}>{t('board.decline')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {canCallRevolution ? (
+            <TouchableOpacity style={styles.danger} onPress={() => commit((s) => callRevolution(s, mySeat))}>
+              <Text style={styles.dangerText}>{t('board.revolutionCall')}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {isHost ? (
+            <TouchableOpacity style={styles.secondary} onPress={() => commit((s) => beginBurying(s))}>
+              <Text style={styles.secondaryText}>{t('board.continue')}</Text>
+            </TouchableOpacity>
+          ) : (
+            <Text style={styles.centerHint}>{t('board.waiting', { name: t('board.banker') })}</Text>
+          )}
+        </View>
+      );
+    }
+
+    if (phase === PHASES.BURYING) {
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.burying')}</Text>
+          {isBanker ? (
+            <>
+              <Text style={styles.centerHint}>{t('board.buryHint', { count: buriedCount })}</Text>
+              <TouchableOpacity
+                style={[styles.primary, selected.length !== 6 && styles.disabled]}
+                disabled={selected.length !== 6}
+                onPress={() => commit((s) => buryKitty(s, mySeat, selected))}
+              >
+                <Text style={styles.primaryText}>{t('board.bury')}</Text>
+              </TouchableOpacity>
+            </>
+          ) : (
+            <Text style={styles.centerHint}>{t('board.waiting', { name: t('board.banker') })}</Text>
+          )}
+        </View>
+      );
+    }
+
+    if (phase === PHASES.PLAYING) {
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.playing')}</Text>
+          <Text style={styles.turnBanner}>{turnBanner}</Text>
+          {faultPreview ? (
+            <Text style={styles.faultBanner}>
+              {t('board.fault', {
+                seat: faultPreview.seat,
+                card: faultPreview.playedCardId,
+                team: teamOfSeat(faultPreview.seat),
+                level: faultPreview.teamLevelAfter,
+              })}
+            </Text>
+          ) : null}
+          {heldTrick && played.length === 0 ? (
+            <Text style={styles.trickWonBanner}>
+              {t('board.trickWon', { name: playerName(heldTrick.winnerSeat) })}
+            </Text>
+          ) : null}
+          <View style={styles.trickQuadrant}>
+            <View style={styles.quadrantNorth}>{trickPlayView('north')}</View>
+            <View style={styles.quadrantMiddle}>
+              <View style={[styles.quadrantSide, styles.quadrantWest]}>
+                {trickPlayView('west')}
+              </View>
+              <View style={[styles.quadrantSide, styles.quadrantEast]}>
+                {trickPlayView('east')}
+              </View>
+            </View>
+            <View style={styles.quadrantSouth}>{trickPlayView('south')}</View>
+          </View>
+          {activeTrickPoints > 0 ? (
+            <Text style={styles.trickPointsPill}>
+              {t('board.trickPoints', { points: activeTrickPoints })}
+            </Text>
+          ) : null}
+          {selectedCards.length > 0 ? (
+            <Text style={[styles.selectionPill, !selectionInfo.valid && styles.selectionInvalid]}>
+              {selectionInfo.label}
+            </Text>
+          ) : null}
+          <View style={styles.row}>
+            <TouchableOpacity
+              style={[styles.primary, (!isMyTurn || selected.length === 0 || !selectionInfo.valid) && styles.disabled]}
+              disabled={!isMyTurn || selected.length === 0 || !selectionInfo.valid || loading}
+              onPress={() => commit((s) => playCards(s, mySeat, selected))}
+            >
+              <Text style={styles.primaryText}>{t('board.play')}</Text>
+            </TouchableOpacity>
+            {selected.length > 0 ? (
+              <TouchableOpacity style={styles.secondary} onPress={() => setSelected([])}>
+                <Text style={styles.secondaryText}>{t('board.clear')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </View>
+      );
+    }
+
+    if (phase === PHASES.SCORING) {
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.scoring')}</Text>
+          <Text style={styles.centerHint}>
+            {t('board.captured')}: {gs.capturedPoints?.[attackerTeam] ?? 0}
+          </Text>
+          {(isHost || isBanker) ? (
+            <TouchableOpacity style={styles.primary} onPress={() => commit((s) => scoreHand(s))}>
+              <Text style={styles.primaryText}>{t('board.scoreHand')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      );
+    }
+
+    if (phase === PHASES.HAND_COMPLETE) {
+      const result = gs.scoreResult;
+      const stayed = Boolean(result) && result.newBankerSeat === gs.bankerSeat;
+      const buriedPoints = pointsOfCards(gs.buriedCards || []);
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
+          {result ? (
+            <>
+              <Text style={styles.centerHint}>{t('board.captured')}: {result.capturedPoints}</Text>
+              <Text style={styles.centerHint}>{t('board.bonus')}: {result.buriedBonus}</Text>
+              <Text style={styles.centerHint}>
+                {t('board.delta')}: {result.delta >= 0 ? `+${result.delta}` : result.delta}
+              </Text>
+              <Text style={styles.centerHint}>
+                {t(
+                  stayed
+                    ? 'board.nextBankerStay'
+                    : 'board.nextBankerPass',
+                  {
+                    name: playerName(result.newBankerSeat),
+                  },
+                )}
+              </Text>
+            </>
+          ) : null}
+          {(gs.buriedCards || []).length > 0 ? (
+            <View style={styles.buriedSection}>
+              <Text style={styles.buriedTitle}>{t('board.buriedReveal')}</Text>
+              <View style={styles.trickCards}>
+                {gs.buriedCards.map((card) => renderCard(card))}
+              </View>
+              <Text style={styles.buriedTotal}>
+                {t('board.buriedPointsTotal', { points: buriedPoints })}
+              </Text>
+              <Text style={result?.buriedBonus > 0 ? styles.bonusWon : styles.bonusLost}>
+                {result?.buriedBonus > 0
+                  ? t('board.buriedBonusWon', { points: result.buriedBonus })
+                  : t('board.buriedBonusLost')}
+              </Text>
+            </View>
+          ) : null}
+          {(isHost || isBanker) ? (
+            <TouchableOpacity style={styles.primary} onPress={() => commit((s) => startNextHand(s))}>
+              <Text style={styles.primaryText}>{t('board.nextHand')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      );
+    }
+
+    if (phase === PHASES.MATCH_OVER) {
+      const winner = gs.matchWinner;
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.over')}</Text>
+          <Text style={styles.winnerText}>
+            {t('board.matchWinner', {
+              team: winner ? t(winner === 'A' ? 'board.teamA' : 'board.teamB') : '—',
+            })}
+          </Text>
+          <Text style={styles.centerHint}>
+            {t('board.teamA')} {gs.teams?.A?.level || '—'} • {t('board.teamB')} {gs.teams?.B?.level || '—'}
+          </Text>
+          {isHost ? (
+            <TouchableOpacity style={styles.secondary} onPress={onLeaveTable}>
+              <Text style={styles.secondaryText}>{t('board.backToLobby')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      );
+    }
+
+    return <Text style={styles.centerHint}>{t('board.waiting', { name: '…' })}</Text>;
+  };
+
+  const trumpIsRed = gs.trumpSuit === 'H' || gs.trumpSuit === 'D';
+  const lastTrick = gs.lastTrick;
+
+  return (
+    <View style={[styles.board, isFullScreen && styles.boardFullScreen]}>
+      <View style={styles.hud}>
+        <View style={styles.hudInfo}>
+          <Text style={styles.hudTitle}>{t('game.hud.desk', { id: currentRoom?.id || '?' })}</Text>
+          <Text style={styles.hudAttackerPoints}>
+            {t('board.attackerPointsLabel', { points: gs.capturedPoints?.[attackerTeam] ?? 0 })}
+          </Text>
+        </View>
+        <View style={styles.hudActions}>
+          <TouchableOpacity
+            style={[styles.hudButton, isFullScreen && styles.hudButtonActive]}
+            onPress={toggleFullScreen}
+          >
+            <Text style={styles.hudButtonText}>
+              {isFullScreen ? t('game.fullscreen.exit') : t('game.fullscreen.enter')}
+            </Text>
+          </TouchableOpacity>
+          <LanguageSwitcher compact />
+          <TouchableOpacity
+            style={styles.hudButton}
+            onPress={() => setIsSoundMuted?.((prev) => !prev)}
+          >
+            <Text style={styles.hudButtonText}>{isSoundMuted ? '🔇' : '🔊'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.hudButton} onPress={() => setShowLastTrick(true)}>
+            <Text style={styles.hudButtonText}>{t('board.lastTrickButton')}</Text>
+          </TouchableOpacity>
+          {isHost ? (
+            <TouchableOpacity
+              style={[styles.hudButton, !canSaveGame && styles.disabled]}
+              disabled={!canSaveGame || saveBusy}
+              onPress={handleSave}
+            >
+              <Text style={styles.hudButtonText}>{saveBusy ? t('board.saving') : t('board.save')}</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity style={styles.hudButton} onPress={() => setShowRules(true)}>
+            <Text style={styles.hudButtonText}>{t('board.rules')}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {saveNotice ? <Text style={styles.notice}>{saveNotice}</Text> : null}
+      {errorText ? <Text style={styles.error}>{errorText}</Text> : null}
+
+      <View style={styles.table}>
+        <View style={styles.trumpBadge}>
+          <Text style={styles.trumpBadgeLabel}>{t('board.trump')}</Text>
+          <Text style={[styles.trumpBadgeSuit, trumpIsRed && styles.cardRedText]}>
+            {gs.trumpSuit ? (SUIT_SYMBOL[gs.trumpSuit] || gs.trumpSuit) : '—'}
+          </Text>
+          <Text style={styles.trumpBadgeLevel}>{t('board.handLevel')} {gs.handLevel || '—'}</Text>
+          <Text style={styles.trumpBadgeBy}>
+            {gs.flippedBySeat
+              ? t('board.flippedBy', { name: playerName(gs.flippedBySeat) })
+              : (gs.trumpSuit ? t('board.trumpFromKitty') : '')}
+          </Text>
+          {gs.isKittyInvertedBanker ? (
+            <Text style={styles.trumpBadgeInverted}>{t('board.inverted')}</Text>
+          ) : null}
+        </View>
+
+        <View style={styles.northRow}>{pod(partnerSeat(mySeat || 1))}</View>
+        <View style={styles.middleRow}>
+          <View style={styles.sidePod}>{pod(nextSeat(partnerSeat(mySeat || 1)))}</View>
+          <View style={styles.center}>{renderCenter()}</View>
+          <View style={styles.sidePod}>{pod(nextSeat(mySeat || 1))}</View>
+        </View>
+        <View style={styles.southRow}>{pod(mySeat || 1)}</View>
+      </View>
+
+      <View style={styles.handSection}>
+        <Text style={styles.handTitle}>
+          {t('game.hand.title')} ({myHand.length})
+          {gs.dealtCount != null && gs.dealtCount < 48 ? ` • ${gs.dealtCount}/48` : ''}
+        </Text>
+        <View style={styles.handRow}>
+          {myHand.map((card, idx) => renderCard(card, { selectable: true, inHand: true, index: idx }))}
+        </View>
+      </View>
+
+      <View style={styles.exitRow}>
+        <TouchableOpacity style={styles.exitPill} onPress={() => setShowExit(true)}>
+          <Text style={styles.exitPillText}>✕ {t('board.exit')}</Text>
+        </TouchableOpacity>
+      </View>
+
+      <Modal visible={showRules} transparent animationType="fade" onRequestClose={() => setShowRules(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{t('board.rules')}</Text>
+            <ScrollView style={styles.rulesScroll}>
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <Text key={n} style={styles.ruleLine}>• {t(`board.rules.l${n}`)}</Text>
+              ))}
+            </ScrollView>
+            <TouchableOpacity style={styles.secondary} onPress={() => setShowRules(false)}>
+              <Text style={styles.secondaryText}>{t('app.cancel')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showLastTrick} transparent animationType="fade" onRequestClose={() => setShowLastTrick(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{t('board.lastTrickTitle')}</Text>
+            {lastTrick ? (
+              <ScrollView style={styles.rulesScroll}>
+                <Text style={styles.lastTrickWinner}>
+                  {t('board.trickWon', { name: playerName(lastTrick.winnerSeat) })}
+                </Text>
+                <Text style={styles.trickPointsPill}>
+                  {t('board.trickPoints', { points: lastTrick.points })}
+                </Text>
+                <View style={styles.lastTrickList}>
+                  {(lastTrick.plays || []).map((play, index) => (
+                    <View key={`last-${play.seat}-${index}`} style={styles.lastTrickRow}>
+                      <Text style={styles.lastTrickSeat}>{playerName(play.seat)}</Text>
+                      <View style={styles.trickCards}>
+                        {play.cards.map((card) => renderCard(card))}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </ScrollView>
+            ) : (
+              <Text style={styles.centerHint}>{t('board.noLastTrick')}</Text>
+            )}
+            <TouchableOpacity style={styles.secondary} onPress={() => setShowLastTrick(false)}>
+              <Text style={styles.secondaryText}>{t('board.close')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={showExit} transparent animationType="fade" onRequestClose={() => setShowExit(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              {isHost ? t('game.exit.titleHost') : t('game.exit.titleGuest')}
+            </Text>
+            <Text style={styles.modalBody}>
+              {isHost ? t('game.exit.bodyHost') : t('game.exit.bodyGuest')}
+            </Text>
+            <View style={styles.row}>
+              <TouchableOpacity style={styles.secondary} onPress={() => setShowExit(false)}>
+                <Text style={styles.secondaryText}>{t('game.exit.stay')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.danger}
+                onPress={() => { setShowExit(false); (onLeaveTable || onExit)?.(); }}
+              >
+                <Text style={styles.dangerText}>
+                  {isHost ? t('game.exit.confirmHost') : t('game.exit.confirmGuest')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  board: {
+    backgroundColor: '#1e293b', borderRadius: 20, padding: 12, width: '100%',
+    maxWidth: 480, alignSelf: 'center', borderWidth: 1, borderColor: '#374151',
+  },
+  boardFullScreen: {
+    maxWidth: '100%', width: '100%', borderRadius: 0,
+    minHeight: Platform.OS === 'web' ? '100vh' : '100%',
+  },
+  hud: {
+    flexDirection: 'row', alignItems: 'flex-start', backgroundColor: '#0f172a',
+    borderRadius: 10, padding: 10, marginBottom: 8, gap: 8,
+  },
+  hudInfo: { flex: 1 },
+  hudTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800' },
+  hudAttackerPoints: { color: '#fbbf24', fontSize: 16, fontWeight: '900', marginTop: 4 },
+  hudActions: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap',
+    justifyContent: 'flex-end', maxWidth: 170,
+  },
+  hudButton: {
+    backgroundColor: '#1e293b', borderWidth: 1, borderColor: '#334155',
+    borderRadius: 6, paddingHorizontal: 8, paddingVertical: 5,
+  },
+  hudButtonActive: {
+    backgroundColor: '#dc2626', borderColor: '#fca5a5',
+  },
+  hudButtonText: { color: '#e2e8f0', fontSize: 11, fontWeight: '700' },
+  notice: { color: '#10b981', fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  error: { color: '#f87171', fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  table: {
+    position: 'relative', overflow: 'hidden', backgroundColor: '#0b4d34', borderRadius: 18,
+    borderWidth: 2, borderColor: '#10b981', padding: 8,
+  },
+  trumpBadge: {
+    position: 'absolute', top: 8, right: 8, zIndex: 20, alignItems: 'center',
+    backgroundColor: 'rgba(15, 23, 42, 0.88)', borderWidth: 1, borderColor: '#10b981',
+    borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10,
+  },
+  trumpBadgeLabel: { color: '#10b981', fontSize: 9, fontWeight: '900', letterSpacing: 1 },
+  trumpBadgeSuit: { color: '#ffffff', fontSize: 26, lineHeight: 28 },
+  trumpBadgeLevel: { color: '#e2e8f0', fontSize: 10, fontWeight: '800' },
+  trumpBadgeBy: {
+    color: '#93c5fd', fontSize: 8, fontWeight: '700', marginTop: 2,
+    maxWidth: 96, textAlign: 'center',
+  },
+  trumpBadgeInverted: { color: '#fbbf24', fontSize: 8, fontWeight: '800', marginTop: 2 },
+  northRow: { alignItems: 'center', marginBottom: 6 },
+  southRow: { alignItems: 'center', marginTop: 6 },
+  middleRow: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
+  sidePod: { justifyContent: 'center' },
+  center: {
+    flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', borderRadius: 12,
+    padding: 8, justifyContent: 'center', minHeight: 170,
+  },
+  pod: {
+    width: 88, backgroundColor: '#0f172a', borderRadius: 10, borderWidth: 1,
+    borderColor: '#334155', padding: 6, alignItems: 'center',
+  },
+  podActive: { borderColor: '#38bdf8', backgroundColor: '#132238' },
+  podTeam: { color: '#60a5fa', fontSize: 9, fontWeight: '800' },
+  podName: { color: '#ffffff', fontSize: 11, fontWeight: '700', marginTop: 2 },
+  podMeta: { color: '#9ca3af', fontSize: 9, textAlign: 'center', marginTop: 2 },
+  podLevel: { color: '#cbd5e1', fontSize: 9, fontWeight: '700', marginTop: 1 },
+  crown: { color: '#fbbf24', fontSize: 10, fontWeight: '800', marginTop: 2 },
+  centerTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  centerHint: { color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 3 },
+  turnBanner: {
+    color: '#fef3c7', backgroundColor: 'rgba(2, 132, 199, 0.35)',
+    borderWidth: 1, borderColor: '#38bdf8', borderRadius: 8,
+    paddingVertical: 6, paddingHorizontal: 8, fontSize: 12,
+    fontWeight: '800', textAlign: 'center', marginVertical: 6,
+  },
+  dealProgress: { color: '#fbbf24', fontSize: 18, fontWeight: '900', textAlign: 'center' },
+  countdown: { color: '#fbbf24', fontSize: 12, fontWeight: '800', textAlign: 'center', marginTop: 2 },
+  trumpDeclared: {
+    color: '#fef3c7', backgroundColor: 'rgba(251, 191, 36, 0.18)',
+    borderWidth: 1, borderColor: '#fbbf24', borderRadius: 8,
+    paddingVertical: 6, paddingHorizontal: 8, fontSize: 11,
+    fontWeight: '800', textAlign: 'center', marginTop: 6,
+  },
+  row: { flexDirection: 'row', gap: 8, justifyContent: 'center', marginTop: 8, flexWrap: 'wrap' },
+  primary: { backgroundColor: '#10b981', borderRadius: 8, paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center' },
+  primaryText: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
+  secondary: {
+    backgroundColor: '#1e293b', borderWidth: 1, borderColor: '#475569', borderRadius: 8,
+    paddingVertical: 9, paddingHorizontal: 12, alignItems: 'center', marginTop: 6,
+  },
+  secondaryText: { color: '#38bdf8', fontSize: 12, fontWeight: '800' },
+  danger: {
+    backgroundColor: '#7f1d1d', borderWidth: 1, borderColor: '#ef4444', borderRadius: 8,
+    paddingVertical: 9, paddingHorizontal: 12, alignItems: 'center', marginTop: 6,
+  },
+  dangerText: { color: '#fecaca', fontSize: 12, fontWeight: '800' },
+  disabled: { opacity: 0.45 },
+  faultBanner: {
+    backgroundColor: '#7f1d1d', color: '#fecaca', fontSize: 11, fontWeight: '700',
+    padding: 6, borderRadius: 6, marginTop: 4, textAlign: 'center',
+  },
+  trickWonBanner: {
+    color: '#fef3c7', fontSize: 12, fontWeight: '800', textAlign: 'center', marginBottom: 4,
+  },
+  trickPointsPill: {
+    alignSelf: 'center', marginTop: 4, backgroundColor: 'rgba(251, 191, 36, 0.15)',
+    borderWidth: 1, borderColor: '#fbbf24', borderRadius: 999,
+    paddingHorizontal: 10, paddingVertical: 2, color: '#fbbf24',
+    fontSize: 10, fontWeight: '800', textAlign: 'center',
+  },
+  selectionPill: {
+    alignSelf: 'center', marginTop: 6, color: '#38bdf8',
+    fontSize: 11, fontWeight: '800', textAlign: 'center',
+  },
+  selectionInvalid: { color: '#f87171' },
+  trickRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 },
+  trickGroup: { alignItems: 'center' },
+  trickSeat: { color: '#9ca3af', fontSize: 9, marginBottom: 2 },
+  trickCards: { flexDirection: 'row', gap: 2 },
+  trickQuadrant: { width: '100%', marginTop: 4, minHeight: 96 },
+  quadrantNorth: { alignItems: 'center' },
+  quadrantMiddle: {
+    flexDirection: 'row', justifyContent: 'space-between',
+    alignItems: 'center', marginVertical: 2,
+  },
+  quadrantSide: { flex: 1 },
+  quadrantWest: { alignItems: 'flex-start' },
+  quadrantEast: { alignItems: 'flex-end' },
+  quadrantSouth: { alignItems: 'center' },
+  quadrantPlay: { alignItems: 'center' },
+  buriedSection: { marginTop: 8, alignItems: 'center' },
+  buriedTitle: { color: '#e2e8f0', fontSize: 10, fontWeight: '800', marginBottom: 4 },
+  buriedTotal: { color: '#fbbf24', fontSize: 10, fontWeight: '800', marginTop: 4 },
+  bonusWon: { color: '#10b981', fontSize: 10, fontWeight: '800', marginTop: 2, textAlign: 'center' },
+  bonusLost: { color: '#f87171', fontSize: 10, fontWeight: '700', marginTop: 2, textAlign: 'center' },
+  handSection: { marginTop: 10 },
+  handTitle: { color: '#ffffff', fontSize: 12, fontWeight: '700', marginBottom: 6 },
+  handRow: {
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end',
+    paddingTop: 18, paddingHorizontal: 4, minHeight: 108,
+  },
+  playingCard: {
+    width: 54, height: 84, backgroundColor: '#ffffff', borderRadius: 8, borderWidth: 1,
+    borderColor: '#cbd5e1', padding: 5, justifyContent: 'space-between', alignItems: 'flex-start',
+    shadowColor: '#000', shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25, shadowRadius: 2, elevation: 4,
+  },
+  trickCard: { width: 40, height: 64, padding: 3 },
+  playingCardTrump: { borderColor: '#b45309', backgroundColor: '#fffbeb' },
+  playingCardEligible: {
+    borderColor: '#fbbf24', borderWidth: 2, shadowColor: '#f59e0b', shadowOpacity: 0.6,
+  },
+  playingCardSelected: {
+    borderColor: '#38bdf8', borderWidth: 2, transform: [{ translateY: -14 }],
+    shadowOpacity: 0.45,
+  },
+  cardJokerBig: {
+    backgroundColor: '#fffbeb', borderColor: '#dc2626', borderWidth: 2,
+    shadowColor: '#dc2626', shadowOpacity: 0.35,
+  },
+  cardJokerSmall: {
+    backgroundColor: '#e2e8f0', borderColor: '#475569', borderWidth: 2,
+    shadowColor: '#334155', shadowOpacity: 0.3,
+  },
+  cardJokerBigText: { color: '#b91c1c' },
+  cardJokerSmallText: { color: '#334155' },
+  cardJokerCornerLabel: { fontSize: 8, lineHeight: 9, fontWeight: '900', letterSpacing: 0.2 },
+  cardCorner: { alignItems: 'center', width: 18 },
+  cardCornerRank: { color: '#0f172a', fontSize: 13, fontWeight: '900', lineHeight: 14 },
+  cardCornerSuit: { color: '#0f172a', fontSize: 12, lineHeight: 13 },
+  cardCenterSymbol: { color: '#0f172a', fontSize: 28, alignSelf: 'center', marginBottom: 6 },
+  cardCenterJoker: { fontSize: 22, marginBottom: 2 },
+  cardRedText: { color: '#dc2626' },
+  jokerLabel: {
+    position: 'absolute', bottom: 1, left: 0, right: 0, textAlign: 'center',
+    fontSize: 6, fontWeight: '900', letterSpacing: 1,
+  },
+  jokerLabelBig: { color: '#b91c1c' },
+  jokerLabelSmall: { color: '#475569' },
+  trumpTag: {
+    position: 'absolute', bottom: 2, right: 3, color: '#b45309',
+    fontSize: 8, fontWeight: '900',
+  },
+  revealedDot: { position: 'absolute', top: 2, right: 4, color: '#f59e0b', fontSize: 12 },
+  exitRow: { alignItems: 'flex-end', marginTop: 8 },
+  exitPill: {
+    paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999,
+    borderWidth: 1, borderColor: '#7f1d1d', backgroundColor: 'rgba(15,23,42,0.65)',
+  },
+  exitPillText: { color: '#fca5a5', fontSize: 10, fontWeight: '700' },
+  modalOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center',
+    alignItems: 'center', padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#1e293b', borderRadius: 14, padding: 18, width: '100%',
+    maxWidth: 420, borderWidth: 1, borderColor: '#374151',
+  },
+  modalTitle: { color: '#ffffff', fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
+  modalBody: { color: '#cbd5e1', fontSize: 13, textAlign: 'center', marginBottom: 12 },
+  rulesScroll: { maxHeight: 340 },
+  ruleLine: { color: '#cbd5e1', fontSize: 12, lineHeight: 20 },
+  lastTrickWinner: { color: '#fbbf24', fontSize: 13, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  lastTrickList: { marginTop: 8 },
+  lastTrickRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  lastTrickSeat: { color: '#cbd5e1', fontSize: 11, fontWeight: '700', flex: 1 },
+  winnerText: { color: '#eab308', fontSize: 16, fontWeight: '900', textAlign: 'center', marginVertical: 6 },
+});

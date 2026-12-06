@@ -1,19 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 
-const TITLES = {
-  signin: 'Member Sign In',
-  signup: 'Create Member Account',
-  forgot: 'Reset Password',
-  verify_pending: 'Verify Your Email',
-};
-
-const ACTIONS = {
-  signin: 'Sign In',
-  signup: 'Create Account',
-  forgot: 'Send Reset Link',
-  verify_pending: 'Resend Confirmation',
-};
+import { useLanguage } from '../../i18n/LanguageContext';
 
 export default function MemberAuthCard({
   onSignIn,
@@ -25,6 +13,7 @@ export default function MemberAuthCard({
   subheading,
   compact = false,
 }) {
+  const { t } = useLanguage();
   const [mode, setMode] = useState('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -45,7 +34,7 @@ export default function MemberAuthCard({
         if (res?.ok) {
           setPassword('');
         } else {
-          setError(res?.error || 'Sign-in failed.');
+          setError(res?.error || t('auth.error.signin'));
         }
         return;
       }
@@ -56,24 +45,24 @@ export default function MemberAuthCard({
           setPassword('');
         } else if (res?.needsVerification) {
           setMode('verify_pending');
-          setNotice("Check your inbox and click the confirmation link. Once confirmed, tap 'Back to sign in' and log in.");
+          setNotice(t('auth.notice.verifySent'));
         } else {
-          setError(res?.error || 'Registration failed.');
+          setError(res?.error || t('auth.error.registration'));
         }
         return;
       }
 
       if (mode === 'forgot') {
         const res = await onForgotPassword(email);
-        if (res?.ok) setNotice(res.message || 'Reset link sent.');
-        else setError(res?.error || 'Could not send reset link.');
+        if (res?.ok) setNotice(res.message || t('auth.notice.resetSent'));
+        else setError(res?.error || t('auth.error.reset'));
         return;
       }
 
       if (mode === 'verify_pending') {
         const res = await onResendVerification(email);
-        if (res?.ok) setNotice(res.message || 'Confirmation email resent.');
-        else setError(res?.error || 'Could not resend confirmation.');
+        if (res?.ok) setNotice(res.message || t('auth.notice.resent'));
+        else setError(res?.error || t('auth.error.resend'));
       }
     } finally {
       setSubmitting(false);
@@ -86,17 +75,17 @@ export default function MemberAuthCard({
 
   return (
     <View style={[styles.card, compact && styles.cardCompact]}>
-      <Text style={styles.title}>{heading || TITLES[mode]}</Text>
+      <Text style={styles.title}>{heading || t(`auth.title.${mode}`)}</Text>
       {subheading && mode === 'signin' ? <Text style={styles.subtitle}>{subheading}</Text> : null}
 
       {mode === 'signup' ? (
         <View>
-          <Text style={styles.label}>Display Nickname</Text>
+          <Text style={styles.label}>{t('auth.label.nickname')}</Text>
           <TextInput
             style={styles.input}
             value={displayNickname}
             onChangeText={setDisplayNickname}
-            placeholder="Your name at the table"
+            placeholder={t('auth.placeholder.nickname')}
             placeholderTextColor="#6b7280"
             autoCapitalize="words"
             editable={!busy}
@@ -104,12 +93,12 @@ export default function MemberAuthCard({
         </View>
       ) : null}
 
-      <Text style={styles.label}>Email</Text>
+      <Text style={styles.label}>{t('auth.label.email')}</Text>
       <TextInput
         style={styles.input}
         value={email}
         onChangeText={setEmail}
-        placeholder="your@email.com"
+        placeholder={t('auth.placeholder.email')}
         placeholderTextColor="#6b7280"
         keyboardType="email-address"
         autoCapitalize="none"
@@ -119,7 +108,9 @@ export default function MemberAuthCard({
 
       {mode === 'signin' || mode === 'signup' ? (
         <View>
-          <Text style={styles.label}>Password{mode === 'signup' ? ' (min 6 chars)' : ''}</Text>
+          <Text style={styles.label}>
+            {mode === 'signup' ? t('auth.label.passwordMin') : t('auth.label.password')}
+          </Text>
           <TextInput
             style={styles.input}
             value={password}
@@ -140,29 +131,27 @@ export default function MemberAuthCard({
         onPress={submit}
         disabled={!canSubmit || busy}
       >
-        <Text style={styles.primaryText}>{busy ? 'Please wait…' : ACTIONS[mode]}</Text>
+        <Text style={styles.primaryText}>{busy ? t('auth.busy') : t(`auth.action.${mode}`)}</Text>
       </TouchableOpacity>
 
       <View style={styles.links}>
         {mode === 'signin' ? (
           <View style={styles.linksRow}>
             <TouchableOpacity onPress={() => { setError(''); setNotice(''); setMode('forgot'); }}>
-              <Text style={styles.link}>Forgot password?</Text>
+              <Text style={styles.link}>{t('auth.link.forgot')}</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => { setError(''); setNotice(''); setMode('signup'); }}>
-              <Text style={styles.link}>Create account</Text>
+              <Text style={styles.link}>{t('auth.link.create')}</Text>
             </TouchableOpacity>
           </View>
         ) : (
           <TouchableOpacity onPress={() => { setError(''); setNotice(''); setMode('signin'); }}>
-            <Text style={styles.link}>← Back to sign in</Text>
+            <Text style={styles.link}>{t('auth.link.back')}</Text>
           </TouchableOpacity>
         )}
       </View>
 
-      <Text style={styles.hint}>
-        Members can host tables and save games. Guests can keep playing without an account.
-      </Text>
+      <Text style={styles.hint}>{t('auth.hint')}</Text>
     </View>
   );
 }

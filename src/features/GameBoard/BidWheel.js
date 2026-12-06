@@ -10,7 +10,10 @@ export default function BidWheel({
   forbiddenBid,
   initialBid,
   onSubmitBid,
-  loading
+  loading,
+  confirmLabel = 'Confirm Bid',
+  hookLabel = 'Hook',
+  ofTricksLabel = 'of {{total}} Tricks',
 }) {
   const bidWheelRef = useRef(null);
   const [selectedBid, setSelectedBid] = useState(initialBid);
@@ -108,10 +111,10 @@ export default function BidWheel({
           }}
         >
           <Text style={{ color: '#ffffff', fontWeight: '800', fontSize: 14 }}>
-            {isSelectedForbidden ? `🚫 Hook (${selectedBid})` : `Confirm Bid: ${selectedBid}`}
+            {isSelectedForbidden ? `🚫 ${hookLabel} (${selectedBid})` : `${confirmLabel}: ${selectedBid}`}
           </Text>
           <Text style={{ color: '#cbd5e1', fontSize: 11, marginTop: 2 }}>
-            {isSelectedForbidden ? 'Forbidden by Hook' : `of ${cardsDealt} Tricks`}
+            {isSelectedForbidden ? 'Forbidden by Hook' : ofTricksLabel.replace('{{total}}', cardsDealt)}
           </Text>
         </TouchableOpacity>
       </View>

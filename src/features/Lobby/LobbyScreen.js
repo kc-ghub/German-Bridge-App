@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View, TextInput, TouchableOpacity, Alert } from 'react-native';
 import MemberAuthCard from './MemberAuthCard';
+import LanguageSwitcher from '../../i18n/LanguageSwitcher';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 export default function LobbyScreen({
   userRole,
@@ -30,6 +32,12 @@ export default function LobbyScreen({
   onMemberSignOut,
   onResendVerification,
   onForgotPassword,
+  selectedGameType,
+  setSelectedGameType,
+  teamMode,
+  setTeamMode,
+  onUpdateSeatAssignments,
+  onBackToHome,
   savedGames = [],
   savedGamesLoading = false,
   resumedSavedGame = null,
@@ -42,7 +50,9 @@ export default function LobbyScreen({
   copyInviteLink,
   onOpenRules
 }) {
+  const { t, language } = useLanguage();
   const [showMemberAuth, setShowMemberAuth] = useState(false);
+  const [swapSourceSeat, setSwapSourceSeat] = useState(null);
   const memberCount = players.filter(p => p.is_anonymous === false).length;
   const allMembers = players.length > 0 && memberCount === players.length;
 
@@ -58,31 +68,72 @@ export default function LobbyScreen({
       : players.length < (currentRoom?.max_players || 0)
   );
 
+  const isFortyScores = currentRoom?.game_type === 'forty_scores'
+    || (!currentRoom && selectedGameType === 'forty_scores');
+  const activeTeamMode = currentRoom?.game_state?.teamMode || teamMode || 'assigned';
+  const seatAssignments = currentRoom?.game_state?.seatAssignments || {};
+  const resolvedSeats = (() => {
+    const slots = [null, null, null, null];
+    const used = new Set();
+    players.forEach((p) => {
+      const seat = seatAssignments[p.user_id];
+      if (Number.isInteger(seat) && seat >= 1 && seat <= 4 && !slots[seat - 1]) {
+        slots[seat - 1] = p;
+        used.add(p.user_id);
+      }
+    });
+    players.forEach((p) => {
+      if (used.has(p.user_id)) return;
+      const open = slots.findIndex((slot) => slot === null);
+      if (open !== -1) {
+        slots[open] = p;
+        used.add(p.user_id);
+      }
+    });
+    return slots;
+  })();
+
+  const handlePlaceSeat = (targetSeat) => {
+    if (!swapSourceSeat || !onUpdateSeatAssignments) return;
+    const next = {};
+    resolvedSeats.forEach((p, idx) => {
+      if (p) next[p.user_id] = idx + 1;
+    });
+    const sourcePlayer = resolvedSeats[swapSourceSeat - 1];
+    const targetPlayer = resolvedSeats[targetSeat - 1];
+    if (sourcePlayer) next[sourcePlayer.user_id] = targetSeat;
+    if (targetPlayer) next[targetPlayer.user_id] = swapSourceSeat;
+    setSwapSourceSeat(null);
+    onUpdateSeatAssignments(next);
+  };
+
   const formatSavedAt = (iso) => {
     if (!iso) return '';
     const d = new Date(iso);
-    return isNaN(d.getTime()) ? '' : d.toLocaleString();
+    return isNaN(d.getTime()) ? '' : d.toLocaleString(language === 'zh-TW' ? 'zh-TW' : 'en-US');
   };
 
   const confirmDeleteSavedGame = (savedGame) => {
-    const message = `Delete saved match "${savedGame.title || 'Untitled'}"? This cannot be undone.`;
+    const message = t('lobby.saved.deleteMessage', {
+      title: savedGame.title || t('lobby.saved.untitled'),
+    });
     if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
       if (window.confirm(message)) onDeleteSavedGame(savedGame);
       return;
     }
-    Alert.alert('Delete saved match', message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => onDeleteSavedGame(savedGame) },
+    Alert.alert(t('lobby.saved.deleteTitle'), message, [
+      { text: t('app.cancel'), style: 'cancel' },
+      { text: t('app.delete'), style: 'destructive', onPress: () => onDeleteSavedGame(savedGame) },
     ]);
   };
 
   const renderMemberPill = () => (
     <View style={styles.hostStatusBar}>
       <Text style={styles.hostStatusText} numberOfLines={1}>
-        🏆 Member: {authenticatedEmail || 'Signed in'}
+        🏆 {t('app.member')}: {authenticatedEmail || t('app.signedIn')}
       </Text>
       <TouchableOpacity style={styles.signOutButton} onPress={onMemberSignOut}>
-        <Text style={styles.signOutButtonText}>Sign Out</Text>
+        <Text style={styles.signOutButtonText}>{t('app.signOut')}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -106,26 +157,30 @@ export default function LobbyScreen({
 
   return (
     <>
+      <View style={styles.languageBar}>
+        <LanguageSwitcher />
+      </View>
+
       {!userRole && !currentRoom && (
         <View style={styles.card}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <Text style={styles.cardTitle}>Game Access</Text>
+            <Text style={styles.cardTitle}>{t('app.access.title')}</Text>
             <TouchableOpacity
               onPress={onOpenRules}
               style={{ backgroundColor: '#0f172a', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#334155', flexDirection: 'row', alignItems: 'center', gap: 4 }}
             >
               <Text style={{ fontSize: 12 }}>📖</Text>
-              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>Rules</Text>
+              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.rules')}</Text>
             </TouchableOpacity>
           </View>
           <TouchableOpacity style={styles.button} onPress={() => setUserRole('guest')}>
-            <Text style={styles.btnText}>Join Game as Invitee</Text>
+            <Text style={styles.btnText}>{t('app.role.guest')}</Text>
           </TouchableOpacity>
           <TouchableOpacity 
             style={[styles.button, { backgroundColor: '#10b981', marginTop: 12 }]} 
             onPress={() => setUserRole('host')}
           >
-            <Text style={styles.btnText}>Host New Game Table</Text>
+            <Text style={styles.btnText}>{t('app.role.host')}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -140,29 +195,29 @@ export default function LobbyScreen({
               onSignUp={onMemberSignUp}
               onForgotPassword={onForgotPassword}
               onResendVerification={onResendVerification}
-              heading="Sign in to host"
-              subheading="Hosting requires a free Member account — no invite code."
+              heading={t('auth.heading.host')}
+              subheading={t('auth.subheading.host')}
             />
           ) : (
             <View>
               {renderMemberPill()}
-              <Text style={[styles.cardTitle, { marginTop: 16 }]}>Table Settings</Text>
+              <Text style={[styles.cardTitle, { marginTop: 16 }]}>{t('lobby.settings.title')}</Text>
               
-              <Text style={styles.label}>Host Nickname</Text>
+              <Text style={styles.label}>{t('lobby.host.nickname')}</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Your Display Name"
+                placeholder={t('lobby.host.nicknamePlaceholder')}
                 placeholderTextColor="#6b7280"
                 value={nickname}
                 onChangeText={setNickname}
               />
 
-              <Text style={styles.infoText}>🎲 A unique 4-character Table Code will be generated automatically.</Text>
+              <Text style={styles.infoText}>{t('lobby.host.codeInfo')}</Text>
 
-              <Text style={styles.label}>4-Digit Room Passcode (e.g. 4321)</Text>
+              <Text style={styles.label}>{t('lobby.host.passcode')}</Text>
               <TextInput
                 style={styles.input}
-                placeholder="4321"
+                placeholder={t('lobby.host.passcodePlaceholder')}
                 placeholderTextColor="#6b7280"
                 keyboardType="numeric"
                 maxLength={4}
@@ -170,49 +225,92 @@ export default function LobbyScreen({
                 onChangeText={setRoomPasscode}
               />
 
-              <Text style={styles.label}>Total Players (3–8)</Text>
+              <Text style={styles.label}>{t('lobby.host.gameType')}</Text>
               <View style={styles.rowSelector}>
-                {[3, 4, 5, 6, 7, 8].map(num => (
-                  <TouchableOpacity 
-                    key={num} 
-                    style={[styles.chip, maxPlayers === num && styles.chipActive]}
-                    onPress={() => setMaxPlayers(num)}
+                {['german_bridge', 'forty_scores'].map((game) => (
+                  <TouchableOpacity
+                    key={game}
+                    style={[styles.chip, selectedGameType === game && styles.chipActive, { flex: 1 }]}
+                    onPress={() => {
+                      setSelectedGameType(game);
+                      if (game === 'forty_scores') setMaxPlayers(4);
+                    }}
                   >
-                    <Text style={styles.chipText}>{num}</Text>
+                    <Text style={styles.chipText}>{t(`games.${game}`)}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
 
-              <Text style={styles.label}>Game Sequence Mode</Text>
-              <View style={styles.rowSelector}>
-                {['valley', 'mountain', 'flatline'].map(mode => (
-                  <TouchableOpacity 
-                    key={mode} 
-                    style={[styles.chip, roundMode === mode && styles.chipActive, { flex: 1 }]}
-                    onPress={() => setRoundMode(mode)}
-                  >
-                    <Text style={styles.chipText}>{mode.toUpperCase()}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              {selectedGameType === 'forty_scores' ? (
+                <>
+                  <Text style={styles.label}>{t('lobby.host.players')}</Text>
+                  <View style={styles.readOnlyPill}>
+                    <Text style={styles.readOnlyPillText}>{t('lobby.host.fortyPlayers')}</Text>
+                  </View>
+                  <Text style={styles.label}>{t('lobby.host.teamMode')}</Text>
+                  <View style={styles.rowSelector}>
+                    {['random', 'assigned'].map((mode) => (
+                      <TouchableOpacity
+                        key={mode}
+                        style={[styles.chip, teamMode === mode && styles.chipActive, { flex: 1 }]}
+                        onPress={() => setTeamMode(mode)}
+                      >
+                        <Text style={styles.chipText}>
+                          {t(mode === 'random' ? 'lobby.host.teamRandom' : 'lobby.host.teamAssigned')}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.label}>{t('lobby.host.players')}</Text>
+                  <View style={styles.rowSelector}>
+                    {[3, 4, 5, 6, 7, 8].map(num => (
+                      <TouchableOpacity
+                        key={num}
+                        style={[styles.chip, maxPlayers === num && styles.chipActive]}
+                        onPress={() => setMaxPlayers(num)}
+                      >
+                        <Text style={styles.chipText}>{num}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.label}>{t('lobby.host.mode')}</Text>
+                  <View style={styles.rowSelector}>
+                    {['valley', 'mountain', 'flatline'].map(mode => (
+                      <TouchableOpacity
+                        key={mode}
+                        style={[styles.chip, roundMode === mode && styles.chipActive, { flex: 1 }]}
+                        onPress={() => setRoundMode(mode)}
+                      >
+                        <Text style={styles.chipText}>{t(`modes.${mode}`)}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
 
               <TouchableOpacity style={[styles.button, { backgroundColor: '#10b981', marginTop: 15 }]} onPress={onCreateRoom}>
-                <Text style={styles.btnText}>Create & Launch Table</Text>
+                <Text style={styles.btnText}>{t('lobby.host.create')}</Text>
               </TouchableOpacity>
 
               {savedGamesLoading ? (
-                <Text style={styles.savedGamesLoading}>Loading saved matches…</Text>
+                <Text style={styles.savedGamesLoading}>{t('lobby.saved.loading')}</Text>
               ) : null}
 
               {savedGames.length > 0 ? (
                 <View style={styles.savedGamesSection}>
-                  <Text style={styles.savedGamesTitle}>💾 Saved Matches</Text>
+                  <Text style={styles.savedGamesTitle}>{t('lobby.saved.title')}</Text>
                   {savedGames.map((game) => (
                     <View key={game.id} style={styles.savedGameRow}>
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.savedGameTitle} numberOfLines={1}>{game.title || 'Untitled match'}</Text>
+                        <Text style={styles.savedGameTitle} numberOfLines={1}>{game.title || t('lobby.saved.untitled')}</Text>
                         <Text style={styles.savedGameMeta}>
-                          {game.player_ids?.length || 0} players • {formatSavedAt(game.updated_at)}
+                          {t('lobby.saved.meta', {
+                            players: game.player_ids?.length || 0,
+                            time: formatSavedAt(game.updated_at),
+                          })}
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -220,14 +318,14 @@ export default function LobbyScreen({
                         disabled={loading}
                         onPress={() => onResumeSavedGame(game)}
                       >
-                        <Text style={styles.savedGameResumeText}>Resume</Text>
+                        <Text style={styles.savedGameResumeText}>{t('app.resume')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={[styles.savedGameDeleteBtn, loading && { opacity: 0.5 }]}
                         disabled={loading}
                         onPress={() => confirmDeleteSavedGame(game)}
                       >
-                        <Text style={styles.savedGameDeleteText}>Delete</Text>
+                        <Text style={styles.savedGameDeleteText}>{t('app.delete')}</Text>
                       </TouchableOpacity>
                     </View>
                   ))}
@@ -235,27 +333,30 @@ export default function LobbyScreen({
               ) : null}
             </View>
           )}
+          <TouchableOpacity style={styles.backLink} onPress={onBackToHome}>
+            <Text style={styles.backLinkText}>{t('lobby.back')}</Text>
+          </TouchableOpacity>
         </View>
       )}
 
       {userRole === 'guest' && !currentRoom && (
         <View style={styles.card}>
           {renderStatusBanner()}
-          <Text style={styles.cardTitle}>Join Game Desk</Text>
+          <Text style={styles.cardTitle}>{t('lobby.guest.title')}</Text>
 
-          <Text style={styles.label}>Your Nickname</Text>
+          <Text style={styles.label}>{t('lobby.guest.nickname')}</Text>
           <TextInput
             style={styles.input}
-            placeholder="Enter your name..."
+            placeholder={t('lobby.guest.nicknamePlaceholder')}
             placeholderTextColor="#6b7280"
             value={nickname}
             onChangeText={setNickname}
           />
 
-          <Text style={styles.label}>4-Character Table Code</Text>
+          <Text style={styles.label}>{t('lobby.guest.code')}</Text>
           <TextInput
             style={styles.input}
-            placeholder="e.g. K7M2"
+            placeholder={t('lobby.guest.codePlaceholder')}
             placeholderTextColor="#6b7280"
             autoCapitalize="characters"
             maxLength={4}
@@ -263,10 +364,10 @@ export default function LobbyScreen({
             onChangeText={(text) => setJoinRoomCode(text.toUpperCase())}
           />
 
-          <Text style={styles.label}>4-Digit Table Passcode</Text>
+          <Text style={styles.label}>{t('lobby.guest.passcode')}</Text>
           <TextInput
             style={styles.input}
-            placeholder="Passcode from Host"
+            placeholder={t('lobby.guest.passcodePlaceholder')}
             placeholderTextColor="#6b7280"
             keyboardType="numeric"
             secureTextEntry
@@ -276,16 +377,14 @@ export default function LobbyScreen({
           />
 
           <TouchableOpacity style={styles.button} onPress={onJoinRoom}>
-            <Text style={styles.btnText}>Verify & Take Seat</Text>
+            <Text style={styles.btnText}>{t('lobby.guest.join')}</Text>
           </TouchableOpacity>
 
           {isAnonymous ? (
             <View style={styles.memberAuthToggleWrap}>
               <TouchableOpacity style={styles.memberAuthToggle} onPress={() => setShowMemberAuth(v => !v)}>
                 <Text style={styles.memberAuthToggleText}>
-                  {showMemberAuth
-                    ? '▾ Hide Member sign in'
-                    : '🏆 Sign in / Register as Member (required for Game Save)'}
+                  {showMemberAuth ? t('lobby.guest.hideAuth') : t('lobby.guest.showAuth')}
                 </Text>
               </TouchableOpacity>
               {showMemberAuth ? (
@@ -304,7 +403,7 @@ export default function LobbyScreen({
           )}
 
           <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => setUserRole(null)}>
-            <Text style={{ color: '#60a5fa' }}>← Back</Text>
+            <Text style={{ color: '#60a5fa' }}>{t('lobby.back')}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -314,15 +413,34 @@ export default function LobbyScreen({
           {renderStatusBanner()}
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.lobbyTitle}>Game Desk Number: <Text style={{ color: '#60a5fa' }}>{currentRoom.id}</Text></Text>
-              <Text style={styles.subTitleText}>Mode: {currentRoom.round_mode?.toUpperCase()} • Seats Occupied: {players.length}/{currentRoom.max_players}</Text>
+              <Text style={styles.lobbyTitle}>{t('lobby.deskPrefix')}<Text style={{ color: '#60a5fa' }}>{currentRoom.id}</Text></Text>
+              <Text style={styles.subTitleText}>{t('lobby.modeSeats', {
+                  mode: t(`modes.${currentRoom.round_mode || 'mountain'}`),
+                  players: players.length,
+                  max: currentRoom.max_players,
+                })}</Text>
+              <Text style={styles.gameNameText}>
+                {t(`games.${currentRoom.game_type || 'german_bridge'}`)}
+              </Text>
+              {isFortyScores ? (
+                <Text style={styles.teamLineText}>
+                  {t('lobby.teamsA')}  •  {t('lobby.teamsB')}
+                </Text>
+              ) : null}
+              {isFortyScores ? (
+                <Text style={styles.teamModeText}>
+                  {t('lobby.teamModeLabel', {
+                    mode: t(activeTeamMode === 'random' ? 'lobby.host.teamRandom' : 'lobby.host.teamAssigned'),
+                  })}
+                </Text>
+              ) : null}
               <Text style={[styles.saveStatusLine, allMembers ? styles.saveStatusReady : styles.saveStatusPending]}>
                 {allMembers
-                  ? '💾 All Members • Game Save Ready'
-                  : `👤 Members ${memberCount}/${players.length} • Save requires all players to be Members`}
+                  ? t('lobby.saveReady')
+                  : t('lobby.savePending', { members: memberCount, players: players.length })}
               </Text>
               {currentRoom.host_id === userId ? (
-                <Text style={styles.passcodeText}>Table Passcode: {currentRoom.passcode || '—'}</Text>
+                <Text style={styles.passcodeText}>{t('lobby.tablePasscode', { passcode: currentRoom.passcode || '—' })}</Text>
               ) : null}
             </View>
             <TouchableOpacity
@@ -330,14 +448,14 @@ export default function LobbyScreen({
               style={{ backgroundColor: '#0f172a', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#334155', flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 10 }}
             >
               <Text style={{ fontSize: 12 }}>📖</Text>
-              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>Rules</Text>
+              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.rules')}</Text>
             </TouchableOpacity>
           </View>
 
           {resumedSavedGame ? (
             <View style={styles.resumeBanner}>
               <Text style={styles.resumeBannerTitle}>
-                📂 Resuming: {resumedSavedGame.title || 'Saved match'}
+                {t('lobby.resuming', { title: resumedSavedGame.title || t('lobby.savedFallback') })}
               </Text>
               <View style={styles.resumeChecklist}>
                 {(resumedSavedGame.game_state?.players || []).map((p) => {
@@ -347,8 +465,10 @@ export default function LobbyScreen({
                       key={p.user_id}
                       style={[styles.resumeCheckRow, seated ? styles.resumeSeated : styles.resumeWaiting]}
                     >
-                      {seated ? '🟢' : '⏳'} Seat {p.seat_number}: {p.nickname || 'Player'}
-                      {seated ? ' — Seated' : ' — Waiting'}
+                      {t(seated ? 'lobby.seat.seated' : 'lobby.seat.waiting', {
+                        seat: p.seat_number,
+                        name: p.nickname || t('app.player'),
+                      })}
                     </Text>
                   );
                 })}
@@ -357,27 +477,63 @@ export default function LobbyScreen({
           ) : null}
 
           <TouchableOpacity style={[styles.button, { backgroundColor: '#8b5cf6', marginBottom: 20 }]} onPress={copyInviteLink}>
-            <Text style={styles.btnText}>🔗 Copy Invite Link for Friends</Text>
+            <Text style={styles.btnText}>{t('lobby.copyInvite')}</Text>
           </TouchableOpacity>
 
           <View style={styles.seatContainer}>
             {Array.from({ length: currentRoom.max_players }).map((_, idx) => {
               const seatNum = idx + 1;
-              const occupied = players.find(p => p.seat_number === seatNum);
+              const occupied = isFortyScores
+                ? resolvedSeats[idx]
+                : players.find((p) => p.seat_number === seatNum);
               const isHostSeat = occupied?.user_id === currentRoom.host_id;
+              const canSwap = isFortyScores
+                && activeTeamMode === 'assigned'
+                && currentRoom.host_id === userId
+                && !currentRoom.saved_game_id;
 
               return (
                 <View key={seatNum} style={[styles.seatBadge, occupied && { borderColor: '#10b981' }]}>
                   <Text style={styles.seatText}>
-                    {occupied 
-                      ? `🟢 Seat ${seatNum}: ${occupied.nickname || 'Player'}${isHostSeat ? ' (Host)' : ''}` 
-                      : `🪑 Seat ${seatNum}: Vacant Position`}
+                    {occupied
+                      ? t('lobby.seat.occupied', {
+                          seat: seatNum,
+                          name: occupied.nickname || t('app.player'),
+                          host: isHostSeat ? t('lobby.seat.host') : '',
+                        })
+                      : t('lobby.seat.vacant', { seat: seatNum })}
+                    {isFortyScores ? (
+                      <Text style={styles.teamTagText}>
+                        {`  ${t('lobby.seat.teamTag', { team: seatNum % 2 === 1 ? 'A' : 'B' })}`}
+                      </Text>
+                    ) : null}
                     {occupied ? (
                       <Text style={occupied.is_anonymous ? styles.badgeGuest : styles.badgeMember}>
-                        {occupied.is_anonymous ? '  👤 Guest' : '  ✅ Member'}
+                        {occupied.is_anonymous
+                          ? `  ${t('lobby.badge.guest')}`
+                          : `  ${t('lobby.badge.member')}`}
                       </Text>
                     ) : null}
                   </Text>
+                  {canSwap ? (
+                    <View style={styles.swapRow}>
+                      {swapSourceSeat == null ? (
+                        occupied ? (
+                          <TouchableOpacity onPress={() => setSwapSourceSeat(seatNum)}>
+                            <Text style={styles.swapText}>{t('lobby.seat.swap')}</Text>
+                          </TouchableOpacity>
+                        ) : null
+                      ) : swapSourceSeat === seatNum ? (
+                        <TouchableOpacity onPress={() => setSwapSourceSeat(null)}>
+                          <Text style={styles.swapText}>{t('lobby.seat.swapCancel')}</Text>
+                        </TouchableOpacity>
+                      ) : (
+                        <TouchableOpacity onPress={() => handlePlaceSeat(seatNum)}>
+                          <Text style={styles.swapText}>{t('lobby.seat.swapTarget')}</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
@@ -399,30 +555,40 @@ export default function LobbyScreen({
             >
               <Text style={styles.btnText}>
                 {resumePending
-                  ? '⏳ Loading saved match…'
+                  ? t('lobby.start.loading')
                   : currentRoom.saved_game_id
-                    ? (allResumeSeated ? '▶ Resume Match' : `Waiting for ${resumeMissingCount} original player(s)…`)
+                    ? (allResumeSeated
+                        ? t('lobby.start.resume')
+                        : t('lobby.start.waitingOriginal', { count: resumeMissingCount }))
                     : (players.length >= currentRoom.max_players
-                      ? '▶ Start Game Session'
-                      : `Waiting for Players (${players.length}/${currentRoom.max_players})...`)}
+                      ? t('lobby.start.start')
+                      : t('lobby.start.waitingPlayers', {
+                          current: players.length,
+                          max: currentRoom.max_players,
+                        }))}
               </Text>
             </TouchableOpacity>
           ) : (
             <View style={styles.guestStatusBanner}>
               <Text style={styles.guestStatusText}>
                 {resumePending
-                  ? '⌛ Loading saved match…'
+                  ? t('lobby.guestStatus.loading')
                   : currentRoom.saved_game_id
-                    ? (allResumeSeated ? '⌛ All original players seated. Waiting for Host to resume…' : `⌛ Waiting for ${resumeMissingCount} original player(s)…`)
+                    ? (allResumeSeated
+                        ? t('lobby.guestStatus.allResumeSeated')
+                        : t('lobby.guestStatus.waitingOriginal', { count: resumeMissingCount }))
                     : (players.length >= currentRoom.max_players
-                      ? '⌛ All players seated. Waiting for Host to start...'
-                      : `⌛ Waiting for remaining players (${players.length}/${currentRoom.max_players})...`)}
+                      ? t('lobby.guestStatus.allSeated')
+                      : t('lobby.guestStatus.waiting', {
+                          current: players.length,
+                          max: currentRoom.max_players,
+                        }))}
               </Text>
             </View>
           )}
 
           <TouchableOpacity style={[styles.cancelButton, currentRoom.status === 'playing' && styles.buttonSmall]} onPress={onLeaveTable}>
-            <Text style={styles.btnText}>Leave Table</Text>
+            <Text style={styles.btnText}>{t('app.leaveTable')}</Text>
           </TouchableOpacity>
         </View>
       )}
@@ -677,5 +843,25 @@ const styles = StyleSheet.create({
   resumeChecklist: { gap: 4 },
   resumeCheckRow: { fontSize: 12, fontWeight: '600' },
   resumeSeated: { color: '#10b981' },
-  resumeWaiting: { color: '#f59e0b' }
+  resumeWaiting: { color: '#f59e0b' },
+  backLink: { marginTop: 16, alignItems: 'center', paddingVertical: 10 },
+  backLinkText: { color: '#60a5fa', fontSize: 13, fontWeight: '700' },
+  readOnlyPill: {
+    backgroundColor: '#0f172a', borderRadius: 8, borderWidth: 1,
+    borderColor: '#334155', paddingVertical: 10, alignItems: 'center', marginBottom: 12,
+  },
+  readOnlyPillText: { color: '#e2e8f0', fontSize: 13, fontWeight: '700' },
+  gameNameText: { color: '#60a5fa', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  teamLineText: { color: '#9ca3af', fontSize: 11, fontWeight: '600', textAlign: 'center', marginBottom: 6 },
+  teamModeText: { color: '#9ca3af', fontSize: 11, fontWeight: '600', textAlign: 'center', marginBottom: 6 },
+  teamTagText: { color: '#60a5fa', fontSize: 10, fontWeight: '700' },
+  swapRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 6 },
+  swapText: { color: '#38bdf8', fontSize: 11, fontWeight: '800' },
+  languageBar: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    width: '100%',
+    maxWidth: 600,
+    marginBottom: 10,
+  }
 });

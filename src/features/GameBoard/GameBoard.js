@@ -1,5 +1,8 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions, Modal, TextInput } from 'react-native';
+import LanguageSwitcher from '../../i18n/LanguageSwitcher';
+import { useLanguage } from '../../i18n/LanguageContext';
+import useFullScreen from '../../shared/useFullScreen';
 import { supabase } from '../../../supabaseClient';
 import BidWheel from './BidWheel';
 import HandView from './HandView';
@@ -37,6 +40,11 @@ const GameBoard = ({
   onOpenRules
 }) => {
   const { width } = useWindowDimensions();
+  const { t } = useLanguage();
+  const { isFullScreen, toggleFullScreen, exitFullScreen } = useFullScreen();
+
+  // Leaving the table must not strand the lobby in an expanded full screen.
+  useEffect(() => () => { exitFullScreen(); }, [exitFullScreen]);
   const [handAreaWidth, setHandAreaWidth] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showBugModal, setShowBugModal] = useState(false);
@@ -64,7 +72,7 @@ const GameBoard = ({
   const handleSavePress = async () => {
     if (saveUi === 'saving') return;
     if (!canSaveGame) {
-      setSaveNotice('All players must be logged-in Members to save this match.');
+      setSaveNotice(t('game.saveNotice.blocked'));
       resetSaveUiLater(4500);
       return;
     }
@@ -73,11 +81,11 @@ const GameBoard = ({
     const res = await onSaveGame();
     if (res?.ok) {
       setSaveUi('saved');
-      setSaveNotice('Game saved!');
+      setSaveNotice(t('game.saveNotice.saved'));
       resetSaveUiLater(2500);
     } else {
       setSaveUi('idle');
-      setSaveNotice(res?.error || 'Could not save this match.');
+      setSaveNotice(res?.error || t('game.saveNotice.failed'));
       resetSaveUiLater(5000);
     }
   };
@@ -121,13 +129,13 @@ const GameBoard = ({
       });
       if (error) throw error;
       setBugNote('');
-      setBugStatus('✅ Report sent! Thank you.');
+      setBugStatus(t('game.bug.sent'));
       setTimeout(() => {
         setShowBugModal(false);
         setBugStatus('');
       }, 1000);
     } catch (err) {
-      setBugStatus('Failed to send report. Please try again.');
+      setBugStatus(t('game.bug.failed'));
     } finally {
       setBugSubmitting(false);
     }
@@ -137,7 +145,7 @@ const GameBoard = ({
     const player = typeof identifier === 'number' 
       ? playersList.find(p => p.seat_number === identifier)
       : playersList.find(p => p.user_id === identifier);
-    return player?.nickname || (typeof identifier === 'number' ? `Seat ${identifier}` : 'Player');
+    return player?.nickname || (typeof identifier === 'number' ? t('app.seat', { seat: identifier }) : t('app.player'));
   };
 
   const getSuitSymbol = (suit) => {
@@ -152,17 +160,31 @@ const GameBoard = ({
   };
 
   return (
-    <View style={styles.cardWide}>
+    <View style={[styles.cardWide, isFullScreen && styles.cardWideFullScreen]}>
       <View style={styles.topHUD}>
         <View style={styles.hudLeft}>
           <Text style={styles.hudText}>
-            Desk #{currentRoom?.id || '?'}
+            {t('game.hud.desk', { id: currentRoom?.id || '?' })}
           </Text>
           <Text style={styles.hudSubText}>
-            Round {currentRoom?.game_state?.roundNumber || 1} of {currentRoom?.game_state?.totalRounds || 25} • {currentRoom?.game_state?.cardsDealt || 0} Cards • {(currentRoom?.game_state?.mode || currentRoom?.round_mode || 'mountain').toUpperCase()}
+            {t('game.hud.roundInfo', {
+              round: currentRoom?.game_state?.roundNumber || 1,
+              total: currentRoom?.game_state?.totalRounds || 25,
+              cards: currentRoom?.game_state?.cardsDealt || 0,
+              mode: t(`modes.${currentRoom?.game_state?.mode || currentRoom?.round_mode || 'mountain'}`),
+            })}
           </Text>
         </View>
         <View style={styles.hudRight}>
+          <TouchableOpacity
+            style={[styles.hudButton, isFullScreen && styles.hudButtonActive]}
+            onPress={toggleFullScreen}
+          >
+            <Text style={styles.hudButtonText}>
+              {isFullScreen ? t('game.fullscreen.exit') : t('game.fullscreen.enter')}
+            </Text>
+          </TouchableOpacity>
+          <LanguageSwitcher compact />
           {isHost && (
             <TouchableOpacity
               onPress={handleSavePress}
@@ -170,7 +192,7 @@ const GameBoard = ({
               style={[styles.hudButton, styles.saveHudButton, !canSaveGame && styles.saveHudButtonDim]}
             >
               <Text style={styles.hudButtonText}>
-                {saveUi === 'saving' ? '💾 …' : saveUi === 'saved' ? '✓ Saved' : '💾 Save'}
+                {saveUi === 'saving' ? t('game.saving') : saveUi === 'saved' ? t('game.saved') : t('game.save')}
               </Text>
             </TouchableOpacity>
           )}
@@ -178,13 +200,13 @@ const GameBoard = ({
             onPress={() => setShowScoreModal(true)}
             style={styles.hudButton}
           >
-            <Text style={styles.hudButtonText}>📊 Scorecard</Text>
+            <Text style={styles.hudButtonText}>{t('game.scorecard')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={onOpenRules}
             style={styles.hudButton}
           >
-            <Text style={styles.hudButtonText}>❓ Rules</Text>
+            <Text style={styles.hudButtonText}>{t('game.rules')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             onPress={() => {
@@ -231,13 +253,13 @@ const GameBoard = ({
                   ]}
                 >
                   <Text numberOfLines={1} style={styles.opponentPodName}>
-                    {opp.seat_number}. {opp.nickname || 'Player'}
+                    {opp.seat_number}. {opp.nickname || t('app.player')}
                   </Text>
                   <Text style={styles.opponentPodCards}>
                     🂠 {oppCardCount}
                   </Text>
                   <Text style={styles.opponentPodStats}>
-                    Bid: {oppBid !== undefined ? oppBid : '—'} | Won: {oppWon}
+                    {t('game.opp.stats', { bid: oppBid !== undefined ? oppBid : '—', won: oppWon })}
                   </Text>
                 </View>
               );
@@ -253,10 +275,10 @@ const GameBoard = ({
           )}
           <View style={styles.feltSurface}>
             <View style={styles.trumpCardContainer}>
-              <Text style={styles.trumpLabel}>TRUMP</Text>
+              <Text style={styles.trumpLabel}>{t('game.trump')}</Text>
               {currentRoom?.game_state?.isNoTrump ? (
                 <View style={styles.noTrumpBadge}>
-                  <Text style={styles.noTrumpText}>🚫 NO TRUMP</Text>
+                  <Text style={styles.noTrumpText}>{t('game.noTrump')}</Text>
                 </View>
               ) : currentRoom?.game_state?.trumpCard ? (
                 <View style={styles.trumpCard}>
@@ -278,8 +300,8 @@ const GameBoard = ({
               <View style={styles.feltCenterConsole}>
                 <Text style={styles.centerConsoleTitle}>
                   {currentRoom?.game_state?.activeSeat === getPlayerSeat(currentRoom?.game_state, userId)
-                    ? "👉 It's Your Turn to Bid!"
-                    : `Waiting for ${getPlayerName(currentRoom?.game_state?.activeSeat)} to Bid...`}
+                    ? t('game.turn.yourBid')
+                    : t('game.turn.waitingBid', { name: getPlayerName(currentRoom?.game_state?.activeSeat) })}
                 </Text>
 
                 <View style={styles.bidderGrid}>
@@ -312,6 +334,9 @@ const GameBoard = ({
                       initialBid={initialBid}
                       onSubmitBid={onPlaceBid}
                       loading={loading}
+                      confirmLabel={t('game.bidWheel.confirm')}
+                      hookLabel={t('game.bidWheel.hook')}
+                      ofTricksLabel={t('game.bidWheel.ofTricks')}
                     />
                   );
                 })()}
@@ -326,19 +351,21 @@ const GameBoard = ({
                 const displayCards = isShowingLastTrick ? lastTrick.cards : activeTrick;
 
                 const isFinalTrick = currentRoom?.game_state?.phase === 'scoring' || currentRoom?.game_state?.phase === 'game_over';
-                let statusTitle = `Waiting for ${getPlayerName(currentRoom?.game_state?.activeSeat)} to Play...`;
+                let statusTitle = t('game.turn.waitingPlay', {
+                  name: getPlayerName(currentRoom?.game_state?.activeSeat),
+                });
                 if (trickHold) {
-                  statusTitle = isFinalTrick 
-                    ? `Final Trick Won by ${getPlayerName(lastTrick?.winnerId)}!` 
-                    : `Trick Won by ${getPlayerName(lastTrick?.winnerId)}`;
+                  statusTitle = isFinalTrick
+                    ? t('game.trick.finalWon', { name: getPlayerName(lastTrick?.winnerId) })
+                    : t('game.trick.won', { name: getPlayerName(lastTrick?.winnerId) });
                 } else if (isMyTurn) {
-                  statusTitle = activeTrick.length === 0 
-                    ? "👉 It's Your Turn to Lead the Trick!" 
-                    : "👉 It's Your Turn to Play!";
+                  statusTitle = activeTrick.length === 0
+                    ? t('game.turn.yourLead')
+                    : t('game.turn.yourPlay');
                 } else {
                   statusTitle = activeTrick.length === 0
-                    ? `Waiting for ${getPlayerName(currentRoom?.game_state?.activeSeat)} to Lead...`
-                    : `Waiting for ${getPlayerName(currentRoom?.game_state?.activeSeat)} to Play...`;
+                    ? t('game.turn.waitingLead', { name: getPlayerName(currentRoom?.game_state?.activeSeat) })
+                    : t('game.turn.waitingPlay', { name: getPlayerName(currentRoom?.game_state?.activeSeat) });
                 }
 
                 const totalBids = Object.values(currentRoom?.game_state?.bids || {}).reduce(
@@ -350,16 +377,16 @@ const GameBoard = ({
                 const isFight = bidDiff > 0;
                 const diffCount = Math.abs(bidDiff);
                 const tensionLabel = bidDiff === 0
-                  ? '⚖️ Even'
+                  ? t('game.bid.even')
                   : isFight
-                    ? `⚔️ Fight +${diffCount}`
-                    : `🛡️ Yield -${diffCount}`;
+                    ? t('game.bid.fight', { n: diffCount })
+                    : t('game.bid.yield', { n: diffCount });
 
                 return (
                   <View style={styles.feltCenterConsole}>
                     <View style={[styles.bidTensionBar, isFight ? styles.bidTensionFight : styles.bidTensionYield]}>
                       <Text style={styles.bidTensionText}>
-                        Total Bids: {totalBids}/{cardsDealt} | {tensionLabel}
+                        {t('game.bid.total', { total: totalBids, cards: cardsDealt, label: tensionLabel })}
                       </Text>
                     </View>
                     <Text style={styles.centerConsoleTitle}>{statusTitle}</Text>
@@ -368,7 +395,7 @@ const GameBoard = ({
                       {displayCards.length === 0 ? (
                         <View style={styles.emptyTrickState}>
                           <Text style={styles.emptyTrickText}>
-                            Table cleared. Waiting for {getPlayerName(currentRoom?.game_state?.activeSeat)} to lead...
+                            {t('game.trick.cleared', { name: getPlayerName(currentRoom?.game_state?.activeSeat) })}
                           </Text>
                         </View>
                       ) : (
@@ -388,7 +415,7 @@ const GameBoard = ({
                                 </Text>
                               </View>
                               <Text style={styles.trickCardPlayer} numberOfLines={1}>
-                                {seatPlayer?.nickname || `Seat ${seatPlayer?.seat_number || '?'}`}
+                                {seatPlayer?.nickname || t('app.seat', { seat: seatPlayer?.seat_number || '?' })}
                               </Text>
                             </View>
                           );
@@ -400,20 +427,20 @@ const GameBoard = ({
               })()
             ) : currentRoom?.game_state?.phase === 'scoring' ? (
               <View style={styles.feltCenterConsole}>
-                <Text style={styles.centerConsoleTitle}>🏆 Round {currentRoom?.game_state?.roundNumber || 1} Complete</Text>
+                <Text style={styles.centerConsoleTitle}>{t('game.scoring.roundComplete', { round: currentRoom?.game_state?.roundNumber || 1 })}</Text>
                 {currentRoom?.game_state?.lastTrickResult && (
                   <Text style={styles.scoringSubtitle}>
-                    Final Trick Won by {getPlayerName(currentRoom?.game_state?.lastTrickResult?.winnerId)}
+                    {t('game.scoring.finalTrick', { name: getPlayerName(currentRoom?.game_state?.lastTrickResult?.winnerId) })}
                   </Text>
                 )}
 
                 <View style={styles.scoreTable}>
                   <View style={styles.scoreTableHeader}>
-                    <Text style={[styles.scoreTableHeaderText, { flex: 1.2 }]}>PLAYER</Text>
-                    <Text style={[styles.scoreTableHeaderText, { flex: 1, textAlign: 'center' }]}>BID</Text>
-                    <Text style={[styles.scoreTableHeaderText, { flex: 1, textAlign: 'center' }]}>WON</Text>
-                    <Text style={[styles.scoreTableHeaderText, { flex: 1.2, textAlign: 'right' }]}>ROUND</Text>
-                    <Text style={[styles.scoreTableHeaderText, { flex: 1.2, textAlign: 'right' }]}>TOTAL</Text>
+                    <Text style={[styles.scoreTableHeaderText, { flex: 1.2 }]}>{t('game.table.player')}</Text>
+                    <Text style={[styles.scoreTableHeaderText, { flex: 1, textAlign: 'center' }]}>{t('game.table.bid')}</Text>
+                    <Text style={[styles.scoreTableHeaderText, { flex: 1, textAlign: 'center' }]}>{t('game.table.won')}</Text>
+                    <Text style={[styles.scoreTableHeaderText, { flex: 1.2, textAlign: 'right' }]}>{t('game.table.round')}</Text>
+                    <Text style={[styles.scoreTableHeaderText, { flex: 1.2, textAlign: 'right' }]}>{t('game.table.total')}</Text>
                   </View>
                   {currentRoom?.game_state?.players?.map(p => {
                     const bid = currentRoom?.game_state?.bids?.[p.user_id] ?? 0;
@@ -424,7 +451,7 @@ const GameBoard = ({
 
                     return (
                       <View key={p.user_id} style={styles.scoreTableRow}>
-                        <Text style={[styles.scoreTableCell, { flex: 1.2 }]} numberOfLines={1}>{p.nickname || 'Player'}</Text>
+                        <Text style={[styles.scoreTableCell, { flex: 1.2 }]} numberOfLines={1}>{p.nickname || t('app.player')}</Text>
                         <Text style={[styles.scoreTableCell, { flex: 1, textAlign: 'center' }]}>{bid}</Text>
                         <Text style={[styles.scoreTableCell, { flex: 1, textAlign: 'center' }]}>{won}</Text>
                         <Text style={[styles.scoreTableCell, { flex: 1.2, textAlign: 'right', color: isSuccess ? '#10b981' : '#ef4444' }]}>
@@ -440,13 +467,13 @@ const GameBoard = ({
 
                 {currentRoom?.game_state?.roundNumber >= currentRoom?.game_state?.totalRounds ? (
                   <View style={styles.scoringActionRow}>
-                    <Text style={styles.finalScoreTitle}>🏆 All {currentRoom?.game_state?.totalRounds} Rounds Completed!</Text>
+                    <Text style={styles.finalScoreTitle}>{t('game.scoring.allRounds', { total: currentRoom?.game_state?.totalRounds })}</Text>
                     {currentRoom?.host_id === userId && (
                       <TouchableOpacity
                         style={styles.primaryButton}
                         onPress={onEndGame}
                       >
-                        <Text style={styles.primaryButtonText}>🏆 View Final Podium Now</Text>
+                        <Text style={styles.primaryButtonText}>{t('game.scoring.viewPodium')}</Text>
                       </TouchableOpacity>
                     )}
                   </View>
@@ -457,24 +484,27 @@ const GameBoard = ({
                         style={styles.primaryButton}
                         onPress={onNextRound}
                       >
-                        <Text style={styles.primaryButtonText}>▶ Start Round {currentRoom?.game_state?.roundNumber + 1}</Text>
+                        <Text style={styles.primaryButtonText}>{t('game.scoring.startRound', { round: currentRoom?.game_state?.roundNumber + 1 })}</Text>
                       </TouchableOpacity>
                     ) : (
                       <Text style={styles.waitingText}>
-                        Waiting for Host to start Round {currentRoom?.game_state?.roundNumber + 1}...
+                        {t('game.scoring.waitingHost', { round: currentRoom?.game_state?.roundNumber + 1 })}
                       </Text>
                     )
                   ) : (
                     <View style={styles.scoringActionRow}>
                       <Text style={styles.countdownText}>
-                        ⏱ Round {currentRoom?.game_state?.roundNumber + 1} starting in {roundCountdown !== null ? roundCountdown : 5}s...
+                        {t('game.scoring.countdown', {
+                          round: currentRoom?.game_state?.roundNumber + 1,
+                          seconds: roundCountdown !== null ? roundCountdown : 5,
+                        })}
                       </Text>
                       {currentRoom?.host_id === userId && (
                         <TouchableOpacity
                           style={styles.secondaryButton}
                           onPress={onNextRound}
                         >
-                          <Text style={styles.secondaryButtonText}>Deal Now ⏭</Text>
+                          <Text style={styles.secondaryButtonText}>{t('game.scoring.dealNow')}</Text>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -483,9 +513,9 @@ const GameBoard = ({
               </View>
             ) : currentRoom?.game_state?.phase === 'game_over' ? (
               <View style={styles.feltCenterConsole}>
-                <Text style={styles.finalGameTitle}>👑 Match Finished!</Text>
+                <Text style={styles.finalGameTitle}>{t('game.over.title')}</Text>
                 <Text style={styles.finalGameSubtitle}>
-                  Final Leaderboard after {currentRoom?.game_state?.totalRounds} Rounds
+                  {t('game.over.subtitle', { total: currentRoom?.game_state?.totalRounds })}
                 </Text>
 
                 <View style={styles.leaderboardTable}>
@@ -532,12 +562,12 @@ const GameBoard = ({
                               {medal}
                             </Text>
                             <Text style={[styles.leaderboardName, isWinner && { color: '#ffffff', fontWeight: '800' }]}>
-                              {player.nickname || player.profiles?.nickname || 'Player'}
-                              {isWinner ? ' (Winner 👑)' : ''}
+                              {player.nickname || player.profiles?.nickname || t('app.player')}
+                              {isWinner ? t('game.over.winner') : ''}
                             </Text>
                           </View>
                           <Text style={[styles.leaderboardScore, isWinner && { color: '#10b981' }]}>
-                            {score} pts
+                            {t('game.over.pts', { score })}
                           </Text>
                         </View>
                       );
@@ -550,7 +580,7 @@ const GameBoard = ({
                     style={styles.secondaryButton}
                     onPress={() => setShowScoreModal(true)}
                   >
-                    <Text style={styles.secondaryButtonText}>📊 View Scorecard</Text>
+                    <Text style={styles.secondaryButtonText}>{t('game.over.viewScorecard')}</Text>
                   </TouchableOpacity>
 
                   {currentRoom.host_id === userId && (
@@ -558,7 +588,7 @@ const GameBoard = ({
                       style={styles.primaryButton}
                       onPress={onResetToLobby}
                     >
-                      <Text style={styles.primaryButtonText}>🔄 Return to Lobby</Text>
+                      <Text style={styles.primaryButtonText}>{t('game.over.returnLobby')}</Text>
                     </TouchableOpacity>
                   )}
                 </View>
@@ -577,11 +607,11 @@ const GameBoard = ({
           return (
             <View style={styles.handHeader}>
               <Text style={styles.handHeaderTitle}>
-                Your Hand{isLead ? ' ⭐ Lead' : ''}
+                {t('game.hand.title')}{isLead ? t('game.hand.lead') : ''}
               </Text>
               <View style={styles.handStatsBadge}>
                 <Text style={styles.handStatsText}>
-                  Bid: {myBid !== undefined ? myBid : '—'} | Won: {myWon}
+                  {t('game.hand.stats', { bid: myBid !== undefined ? myBid : '—', won: myWon })}
                 </Text>
               </View>
             </View>
@@ -630,13 +660,15 @@ const GameBoard = ({
           })()}
         </View>
 
-        <TouchableOpacity 
-          style={[styles.exitButton, { zIndex: 30 }]} 
-          onPress={() => setShowExitConfirm(true)}
-          activeOpacity={0.8}
-        >
-          <Text style={styles.exitButtonText}>Exit Game Table</Text>
-        </TouchableOpacity>
+        <View style={styles.exitRow}>
+          <TouchableOpacity
+            style={styles.exitPill}
+            onPress={() => setShowExitConfirm(true)}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.exitPillText}>✕ {t('game.exit.button')}</Text>
+          </TouchableOpacity>
+        </View>
 
         <Modal
           visible={showExitConfirm}
@@ -647,20 +679,17 @@ const GameBoard = ({
           <View style={styles.exitModalOverlay}>
             <View style={styles.exitModalContent}>
               <Text style={styles.exitModalTitle}>
-                {isHost ? 'Close Game Table?' : 'Leave Game Table?'}
+                {isHost ? t('game.exit.titleHost') : t('game.exit.titleGuest')}
               </Text>
               <Text style={styles.exitModalBody}>
-                {isHost 
-                  ? 'Warning: Leaving will close this table and end the game for all players. Are you sure you want to exit?'
-                  : 'Are you sure you want to leave this game table?'
-                }
+                {isHost ? t('game.exit.bodyHost') : t('game.exit.bodyGuest')}
               </Text>
               <View style={styles.exitModalButtons}>
                 <TouchableOpacity
                   style={styles.exitModalCancelBtn}
                   onPress={() => setShowExitConfirm(false)}
                 >
-                  <Text style={styles.exitModalCancelText}>Stay in Game</Text>
+                  <Text style={styles.exitModalCancelText}>{t('game.exit.stay')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.exitModalConfirmBtn}
@@ -670,7 +699,7 @@ const GameBoard = ({
                   }}
                 >
                   <Text style={styles.exitModalConfirmText}>
-                    {isHost ? 'Close & Exit' : 'Leave Table'}
+                    {isHost ? t('game.exit.confirmHost') : t('game.exit.confirmGuest')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -686,13 +715,17 @@ const GameBoard = ({
         >
           <View style={styles.exitModalOverlay}>
             <View style={styles.bugModalContent}>
-              <Text style={styles.exitModalTitle}>🐛 Report a Bug</Text>
+              <Text style={styles.exitModalTitle}>{t('game.bug.title')}</Text>
               <Text style={styles.bugModalCaption}>
-                Auto-attaching Desk #{currentRoom?.id} • Round {currentRoom?.game_state?.roundNumber || 1} • Phase: {currentRoom?.game_state?.phase || 'unknown'}
+                {t('game.bug.caption', {
+                  id: currentRoom?.id,
+                  round: currentRoom?.game_state?.roundNumber || 1,
+                  phase: currentRoom?.game_state?.phase || 'unknown',
+                })}
               </Text>
               <TextInput
                 style={styles.bugTextInput}
-                placeholder="What happened? (e.g., turn stuck, wrong card rule)"
+                placeholder={t('game.bug.placeholder')}
                 placeholderTextColor="#64748b"
                 maxLength={500}
                 multiline
@@ -718,7 +751,7 @@ const GameBoard = ({
                   disabled={bugSubmitting || !bugNote.trim()}
                   onPress={handleSubmitBugReport}
                 >
-                  <Text style={styles.exitModalConfirmText}>Send Report</Text>
+                  <Text style={styles.exitModalConfirmText}>{t('game.bug.send')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -744,6 +777,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#374151',
   },
+  cardWideFullScreen: {
+    maxWidth: '100%',
+    width: '100%',
+    borderRadius: 0,
+    minHeight: Platform.OS === 'web' ? '100vh' : '100%',
+  },
   topHUD: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -756,6 +795,7 @@ const styles = StyleSheet.create({
   },
   hudLeft: {
     flex: 1,
+    minWidth: 0,
   },
   hudText: {
     fontSize: 14,
@@ -770,6 +810,10 @@ const styles = StyleSheet.create({
   hudRight: {
     flexDirection: 'row',
     gap: 6,
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    flexShrink: 1,
+    maxWidth: '65%',
   },
   hudButton: {
     backgroundColor: '#1e293b',
@@ -778,6 +822,10 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#334155',
+  },
+  hudButtonActive: {
+    backgroundColor: '#dc2626',
+    borderColor: '#fca5a5',
   },
   hudButtonText: {
     color: '#e2e8f0',
@@ -1182,17 +1230,19 @@ const styles = StyleSheet.create({
     overflow: 'visible',
     marginTop: 8,
   },
-  exitButton: {
-    backgroundColor: '#dc2626',
-    padding: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 12,
+  exitRow: { alignItems: 'flex-end', marginTop: 8 },
+  exitPill: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#7f1d1d',
+    backgroundColor: 'rgba(15,23,42,0.65)',
   },
-  exitButtonText: {
-    color: '#ffffff',
+  exitPillText: {
+    color: '#fca5a5',
     fontWeight: '700',
-    fontSize: 14,
+    fontSize: 10,
   },
   exitModalOverlay: {
     flex: 1,
