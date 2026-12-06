@@ -842,26 +842,34 @@ function AppContent() {
       setErrorLog(t('app.err.hostMemberOnly'));
       return;
     }
-    if (!nickname.trim()) {
-      setErrorLog(t('app.err.hostNickname'));
-      return;
-    }
     if (roomPasscode.length !== 4 || isNaN(roomPasscode)) {
       setErrorLog(t('app.err.passcodeFormat'));
       return;
     }
 
+    const hostDisplayName =
+      nickname.trim()
+      || (authUser?.user_metadata?.nickname || '').trim()
+      || (authenticatedEmail ? authenticatedEmail.split('@')[0] : '')
+      || 'Host';
+
     // Guarantee the profiles FK exists before create_quick_room inserts seats.
     await ensureProfile(
-      { id: userId, email: authenticatedEmail, user_metadata: { nickname: nickname.trim() } },
-      nickname.trim(),
+      {
+        id: userId,
+        email: authenticatedEmail,
+        user_metadata: { nickname: hostDisplayName },
+      },
+      hostDisplayName,
     );
+
+    setNickname(hostDisplayName);
 
     await runWithLoading(async () => {
       const effectiveMaxPlayers = selectedGameType === 'forty_scores' ? 4 : parseInt(maxPlayers, 10);
       const { data: room, error } = await supabase.rpc('create_quick_room', {
         p_host_id: userId,
-        p_nickname: nickname.trim() || 'Host',
+        p_nickname: hostDisplayName,
         p_passcode: roomPasscode.trim(),
         p_max_players: effectiveMaxPlayers,
         p_round_mode: selectedGameType === 'forty_scores' ? 'mountain' : roundMode,
@@ -881,7 +889,7 @@ function AppContent() {
 
       saveSession('active_game_session', {
         roomId: room.id,
-        nickname: nickname.trim(),
+        nickname: hostDisplayName,
         role: 'host'
       });
 

@@ -247,15 +247,6 @@ export default function LobbyScreen({
           ) : (
             <View>
               <Text style={[styles.cardTitle, { marginTop: 16 }]}>{t('lobby.settings.title')}</Text>
-              
-              <Text style={styles.label}>{t('lobby.host.nickname')}</Text>
-              <TextInput
-                style={styles.input}
-                placeholder={t('lobby.host.nicknamePlaceholder')}
-                placeholderTextColor="#6b7280"
-                value={nickname}
-                onChangeText={setNickname}
-              />
 
               <Text style={styles.infoText}>{t('lobby.host.codeInfo')}</Text>
 
