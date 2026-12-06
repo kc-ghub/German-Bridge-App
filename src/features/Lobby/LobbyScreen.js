@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, Alert } from 'react-native';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, Alert, Modal, ScrollView } from 'react-native';
 import MemberAuthCard from './MemberAuthCard';
 import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -10,6 +10,7 @@ export default function LobbyScreen({
   statusBanner,
   setStatusBanner,
   isAnonymous,
+  authReady = true,
   authenticatedEmail,
   nickname,
   setNickname,
@@ -51,15 +52,19 @@ export default function LobbyScreen({
   onOpenGuide
 }) {
   const { t, language } = useLanguage();
-  const [showMemberAuth, setShowMemberAuth] = useState(false);
+  const [showHomeAuth, setShowHomeAuth] = useState(false);
   const [swapSourceSeat, setSwapSourceSeat] = useState(null);
+  const [selectedSavedGame, setSelectedSavedGame] = useState(null);
   const memberCount = players.filter(p => p.is_anonymous === false).length;
   const allMembers = players.length > 0 && memberCount === players.length;
 
-  const resumePlayerIds = resumedSavedGame?.player_ids || [];
+  const resumePlayerIds = resumedSavedGame?.player_ids?.length
+    ? resumedSavedGame.player_ids
+    : (resumedSavedGame?.game_state?.players || []).map((p) => p.user_id);
   const resumeMissingCount = resumePlayerIds.filter(
     pid => !players.some(p => p.user_id === pid)
   ).length;
+  const resumeJoinedCount = resumePlayerIds.length - resumeMissingCount;
   const allResumeSeated = resumePlayerIds.length > 0 && resumeMissingCount === 0;
   const resumePending = Boolean(currentRoom?.saved_game_id) && !resumedSavedGame;
   const startDisabled = resumePending || (
@@ -67,6 +72,10 @@ export default function LobbyScreen({
       ? !allResumeSeated
       : players.length < (currentRoom?.max_players || 0)
   );
+
+  const selectedSavedState = selectedSavedGame?.game_state || {};
+  const selectedSavedPlayers = selectedSavedState.players || [];
+  const selectedSavedIsForty = selectedSavedGame?.game_type === 'forty_scores';
 
   const isFortyScores = currentRoom?.game_type === 'forty_scores'
     || (!currentRoom && selectedGameType === 'forty_scores');
@@ -127,17 +136,6 @@ export default function LobbyScreen({
     ]);
   };
 
-  const renderMemberPill = () => (
-    <View style={styles.hostStatusBar}>
-      <Text style={styles.hostStatusText} numberOfLines={1}>
-        🏆 {t('app.member')}: {authenticatedEmail || t('app.signedIn')}
-      </Text>
-      <TouchableOpacity style={styles.signOutButton} onPress={onMemberSignOut}>
-        <Text style={styles.signOutButtonText}>{t('app.signOut')}</Text>
-      </TouchableOpacity>
-    </View>
-  );
-
   const renderStatusBanner = () => {
     if (!statusBanner?.message) return null;
     const bannerStyles = {
@@ -165,24 +163,79 @@ export default function LobbyScreen({
 
       {!userRole && !currentRoom && (
         <View style={styles.card}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <View style={styles.homeHeader}>
             <Text style={styles.cardTitle}>{t('app.access.title')}</Text>
-            <TouchableOpacity
-              onPress={onOpenGuide}
-              style={{ backgroundColor: '#0f172a', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#334155', flexDirection: 'row', alignItems: 'center', gap: 4 }}
-            >
-              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.gameGuide')}</Text>
+            <TouchableOpacity onPress={onOpenGuide} style={styles.guideButton}>
+              <Text style={styles.guideButtonText}>{t('app.gameGuide')}</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={styles.button} onPress={() => setUserRole('guest')}>
-            <Text style={styles.btnText}>{t('app.role.guest')}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity 
-            style={[styles.button, { backgroundColor: '#10b981', marginTop: 12 }]} 
-            onPress={() => setUserRole('host')}
-          >
-            <Text style={styles.btnText}>{t('app.role.host')}</Text>
-          </TouchableOpacity>
+
+          {renderStatusBanner()}
+
+          {!authReady ? (
+            <Text style={styles.homeChecking}>{t('home.checking')}</Text>
+          ) : (
+            <>
+              <View style={[styles.authStatus, isAnonymous ? styles.authStatusGuest : styles.authStatusMember]}>
+                <View style={styles.authStatusText}>
+                  <Text style={styles.authBadge}>
+                    {isAnonymous ? t('home.guestBadge') : t('home.memberBadge')}
+                  </Text>
+                  <Text style={styles.authIdentity} numberOfLines={1}>
+                    {isAnonymous
+                      ? t('home.guestHint')
+                      : (nickname.trim() || authenticatedEmail || t('app.signedIn'))}
+                  </Text>
+                  {!isAnonymous && authenticatedEmail ? (
+                    <Text style={styles.authEmail} numberOfLines={1}>{authenticatedEmail}</Text>
+                  ) : null}
+                </View>
+                {!isAnonymous ? (
+                  <TouchableOpacity style={styles.homeSignOut} onPress={onMemberSignOut}>
+                    <Text style={styles.homeSignOutText}>{t('home.signOut')}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              {isAnonymous ? (
+                <>
+                  <TouchableOpacity
+                    style={styles.memberAuthToggle}
+                    onPress={() => setShowHomeAuth(v => !v)}
+                  >
+                    <Text style={styles.memberAuthToggleText}>
+                      {showHomeAuth ? t('home.hideMemberAuth') : t('home.memberAuth')}
+                    </Text>
+                  </TouchableOpacity>
+                  {showHomeAuth ? (
+                    <MemberAuthCard
+                      compact
+                      loading={loading}
+                      onSignIn={onMemberSignIn}
+                      onSignUp={onMemberSignUp}
+                      onForgotPassword={onForgotPassword}
+                      onResendVerification={onResendVerification}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+
+              <TouchableOpacity
+                style={[styles.button, styles.hostButton, isAnonymous && styles.buttonDisabled]}
+                disabled={isAnonymous || loading}
+                onPress={() => setUserRole('host')}
+              >
+                <Text style={styles.btnText}>{t('app.role.host')}</Text>
+              </TouchableOpacity>
+              {isAnonymous ? (
+                <Text style={styles.hostPrompt}>{t('home.signInToHost')}</Text>
+              ) : null}
+
+              <TouchableOpacity style={styles.button} onPress={() => setUserRole('guest')}>
+                <Text style={styles.btnText}>{t('app.role.guest')}</Text>
+              </TouchableOpacity>
+            </>
+          )}
         </View>
       )}
 
@@ -190,18 +243,9 @@ export default function LobbyScreen({
         <View style={styles.card}>
           {renderStatusBanner()}
           {isAnonymous ? (
-            <MemberAuthCard
-              loading={loading}
-              onSignIn={onMemberSignIn}
-              onSignUp={onMemberSignUp}
-              onForgotPassword={onForgotPassword}
-              onResendVerification={onResendVerification}
-              heading={t('auth.heading.host')}
-              subheading={t('auth.subheading.host')}
-            />
+            <Text style={styles.cardTitle}>{t('home.signInToHost')}</Text>
           ) : (
             <View>
-              {renderMemberPill()}
               <Text style={[styles.cardTitle, { marginTop: 16 }]}>{t('lobby.settings.title')}</Text>
               
               <Text style={styles.label}>{t('lobby.host.nickname')}</Text>
@@ -317,9 +361,9 @@ export default function LobbyScreen({
                       <TouchableOpacity
                         style={[styles.savedGameResumeBtn, loading && { opacity: 0.5 }]}
                         disabled={loading}
-                        onPress={() => onResumeSavedGame(game)}
+                        onPress={() => setSelectedSavedGame(game)}
                       >
-                        <Text style={styles.savedGameResumeText}>{t('app.resume')}</Text>
+                        <Text style={styles.savedGameResumeText}>{t('lobby.saved.details')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={[styles.savedGameDeleteBtn, loading && { opacity: 0.5 }]}
@@ -381,28 +425,6 @@ export default function LobbyScreen({
             <Text style={styles.btnText}>{t('lobby.guest.join')}</Text>
           </TouchableOpacity>
 
-          {isAnonymous ? (
-            <View style={styles.memberAuthToggleWrap}>
-              <TouchableOpacity style={styles.memberAuthToggle} onPress={() => setShowMemberAuth(v => !v)}>
-                <Text style={styles.memberAuthToggleText}>
-                  {showMemberAuth ? t('lobby.guest.hideAuth') : t('lobby.guest.showAuth')}
-                </Text>
-              </TouchableOpacity>
-              {showMemberAuth ? (
-                <MemberAuthCard
-                  compact
-                  loading={loading}
-                  onSignIn={onMemberSignIn}
-                  onSignUp={onMemberSignUp}
-                  onForgotPassword={onForgotPassword}
-                  onResendVerification={onResendVerification}
-                />
-              ) : null}
-            </View>
-          ) : (
-            renderMemberPill()
-          )}
-
           <TouchableOpacity style={{ marginTop: 15, alignItems: 'center' }} onPress={() => setUserRole(null)}>
             <Text style={{ color: '#60a5fa' }}>{t('lobby.back')}</Text>
           </TouchableOpacity>
@@ -457,6 +479,12 @@ export default function LobbyScreen({
               <Text style={styles.resumeBannerTitle}>
                 {t('lobby.resuming', { title: resumedSavedGame.title || t('lobby.savedFallback') })}
               </Text>
+              <Text style={styles.resumeProgress}>
+                {t('lobby.saved.joined', {
+                  joined: resumeJoinedCount,
+                  total: resumePlayerIds.length,
+                })}
+              </Text>
               <View style={styles.resumeChecklist}>
                 {(resumedSavedGame.game_state?.players || []).map((p) => {
                   const seated = players.some(x => x.user_id === p.user_id);
@@ -483,7 +511,7 @@ export default function LobbyScreen({
           <View style={styles.seatContainer}>
             {Array.from({ length: currentRoom.max_players }).map((_, idx) => {
               const seatNum = idx + 1;
-              const occupied = isFortyScores
+              const occupied = (isFortyScores || currentRoom?.saved_game_id)
                 ? resolvedSeats[idx]
                 : players.find((p) => p.seat_number === seatNum);
               const isHostSeat = occupied?.user_id === currentRoom.host_id;
@@ -594,6 +622,70 @@ export default function LobbyScreen({
           </TouchableOpacity>
         </View>
       )}
+
+      {selectedSavedGame ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setSelectedSavedGame(null)}>
+          <View style={styles.savedModalOverlay}>
+            <View style={styles.savedModalCard}>
+              <Text style={styles.savedModalTitle}>{t('lobby.saved.detailsTitle')}</Text>
+              <Text style={styles.savedModalGame}>{t(`games.${selectedSavedGame.game_type || 'german_bridge'}`)}</Text>
+              <Text style={styles.savedModalMeta}>
+                {t('lobby.saved.savedAt', {
+                  time: formatSavedAt(selectedSavedGame.created_at || selectedSavedGame.updated_at),
+                })}
+              </Text>
+
+              <Text style={styles.savedModalLabel}>{t('lobby.saved.matchStatus')}</Text>
+              <Text style={styles.savedModalStatus}>
+                {selectedSavedIsForty
+                  ? `${t('board.teamA')} ${t('board.levelShort', { level: selectedSavedState.teams?.A?.level || '—' })} · ${t('board.teamB')} ${t('board.levelShort', { level: selectedSavedState.teams?.B?.level || '—' })}`
+                  : t('lobby.saved.round', {
+                      round: selectedSavedState.roundNumber || 1,
+                      total: selectedSavedState.totalRounds || 25,
+                    })}
+              </Text>
+
+              <Text style={styles.savedModalLabel}>{t('lobby.saved.originalPlayers')}</Text>
+              <ScrollView style={styles.savedModalPlayers}>
+                {selectedSavedPlayers.map((p, idx) => {
+                  const seat = p.seat_number ?? idx + 1;
+                  return (
+                    <Text key={p.user_id || idx} style={styles.savedModalPlayer}>
+                      {selectedSavedIsForty
+                        ? t('lobby.saved.playerLine', {
+                            name: p.nickname || t('app.player'),
+                            seat,
+                            team: t(seat % 2 === 1 ? 'board.teamA' : 'board.teamB'),
+                          })
+                        : t('lobby.saved.playerLineNoTeam', {
+                            name: p.nickname || t('app.player'),
+                            seat,
+                          })}
+                    </Text>
+                  );
+                })}
+              </ScrollView>
+
+              <View style={styles.savedModalActions}>
+                <TouchableOpacity style={styles.savedModalCancel} onPress={() => setSelectedSavedGame(null)}>
+                  <Text style={styles.savedModalCancelText}>{t('app.cancel')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.savedModalOpen}
+                  disabled={loading}
+                  onPress={() => {
+                    const game = selectedSavedGame;
+                    setSelectedSavedGame(null);
+                    onResumeSavedGame(game);
+                  }}
+                >
+                  <Text style={styles.savedModalOpenText}>{t('lobby.saved.openOriginal')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </>
   );
 }
@@ -610,6 +702,52 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center'
   },
+  homeHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+    gap: 8,
+  },
+  guideButton: {
+    backgroundColor: '#0f172a',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  guideButtonText: { color: '#e2e8f0', fontSize: 12, fontWeight: '700' },
+  homeChecking: { color: '#9ca3af', fontSize: 12, textAlign: 'center', paddingVertical: 12 },
+  authStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    backgroundColor: '#0f172a',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#374151',
+    marginBottom: 12,
+    gap: 8,
+  },
+  authStatusGuest: { borderColor: '#475569' },
+  authStatusMember: { borderColor: '#10b981' },
+  authStatusText: { flex: 1, minWidth: 0 },
+  authBadge: { color: '#60a5fa', fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
+  authIdentity: { color: '#ffffff', fontSize: 14, fontWeight: '700', marginTop: 2 },
+  authEmail: { color: '#9ca3af', fontSize: 11, marginTop: 1 },
+  homeSignOut: {
+    backgroundColor: '#7f1d1d',
+    borderWidth: 1,
+    borderColor: '#ef4444',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+  },
+  homeSignOutText: { color: '#fecaca', fontSize: 11, fontWeight: '700' },
+  hostButton: { backgroundColor: '#10b981', marginTop: 12 },
+  hostPrompt: { color: '#f59e0b', fontSize: 11, fontWeight: '600', textAlign: 'center', marginTop: 6, marginBottom: 4 },
   hostStatusBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -842,6 +980,7 @@ const styles = StyleSheet.create({
     borderColor: '#60a5fa'
   },
   resumeBannerTitle: { color: '#60a5fa', fontSize: 13, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
+  resumeProgress: { color: '#9ca3af', fontSize: 11, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
   resumeChecklist: { gap: 4 },
   resumeCheckRow: { fontSize: 12, fontWeight: '600' },
   resumeSeated: { color: '#10b981' },
@@ -865,5 +1004,95 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 600,
     marginBottom: 10,
-  }
+  },
+  savedModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  savedModalCard: {
+    backgroundColor: '#1e293b',
+    borderRadius: 14,
+    padding: 18,
+    width: '100%',
+    maxWidth: 420,
+    borderWidth: 1,
+    borderColor: '#374151',
+  },
+  savedModalTitle: {
+    color: '#ffffff',
+    fontSize: 17,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  savedModalGame: {
+    color: '#60a5fa',
+    fontSize: 15,
+    fontWeight: '800',
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  savedModalMeta: {
+    color: '#9ca3af',
+    fontSize: 11,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  savedModalLabel: {
+    color: '#e2e8f0',
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  savedModalStatus: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    marginBottom: 4,
+  },
+  savedModalPlayers: {
+    maxHeight: 160,
+    marginBottom: 8,
+  },
+  savedModalPlayer: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    lineHeight: 18,
+  },
+  savedModalActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 8,
+  },
+  savedModalCancel: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#475569',
+    backgroundColor: '#0f172a',
+    alignItems: 'center',
+  },
+  savedModalCancelText: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  savedModalOpen: {
+    flex: 1.4,
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: '#10b981',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savedModalOpenText: {
+    color: '#ffffff',
+    fontSize: 11,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
 });

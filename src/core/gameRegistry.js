@@ -27,7 +27,7 @@ const GERMAN_BRIDGE_CONFIG = {
 // Step 4A: engine registered, UI wiring lands in Step 4B (kept disabled until then).
 const FORTY_SCORES_CONFIG = {
   id: GAME_TYPES.FORTY_SCORES,
-  label: 'Forty Scores',
+  label: '40 Fun',
   enabled: true,
   minPlayers: 4,
   maxPlayers: 4,
