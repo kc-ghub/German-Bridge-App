@@ -937,7 +937,7 @@ export default function FortyScoresBoard({
           {canViewBuried ? (
             <TouchableOpacity style={styles.hudButton} onPress={() => setShowBuried(true)}>
               <Text style={styles.hudButtonText}>
-                {t('board.buriedButton', { count: buriedCardsCount })}
+                {t('board.buriedButton')}
               </Text>
             </TouchableOpacity>
           ) : null}

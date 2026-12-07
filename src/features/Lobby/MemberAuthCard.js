@@ -24,6 +24,12 @@ export default function MemberAuthCard({
 
   const busy = loading || submitting;
 
+  const switchMode = (nextMode) => {
+    setError('');
+    setNotice('');
+    setMode(nextMode);
+  };
+
   const submit = async () => {
     setError('');
     setNotice('');
@@ -75,6 +81,27 @@ export default function MemberAuthCard({
 
   return (
     <View style={[styles.card, compact && styles.cardCompact]}>
+      {(mode === 'signin' || mode === 'signup') ? (
+        <View style={styles.tabs}>
+          <TouchableOpacity
+            style={[styles.tab, mode === 'signin' && styles.tabActive]}
+            onPress={() => switchMode('signin')}
+          >
+            <Text style={[styles.tabText, mode === 'signin' && styles.tabTextActive]}>
+              {t('auth.action.signin')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tab, mode === 'signup' && styles.tabActive]}
+            onPress={() => switchMode('signup')}
+          >
+            <Text style={[styles.tabText, mode === 'signup' && styles.tabTextActive]}>
+              {t('auth.action.signup')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       <Text style={styles.title}>{heading || t(`auth.title.${mode}`)}</Text>
       {subheading && mode === 'signin' ? <Text style={styles.subtitle}>{subheading}</Text> : null}
 
@@ -103,6 +130,9 @@ export default function MemberAuthCard({
         keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}
+        autoComplete="email"
+        textContentType="emailAddress"
+        returnKeyType="next"
         editable={!busy}
       />
 
@@ -118,6 +148,10 @@ export default function MemberAuthCard({
             placeholder="••••••••"
             placeholderTextColor="#6b7280"
             secureTextEntry
+            autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+            textContentType={mode === 'signup' ? 'newPassword' : 'password'}
+            returnKeyType="done"
+            onSubmitEditing={submit}
             editable={!busy}
           />
         </View>
@@ -136,16 +170,13 @@ export default function MemberAuthCard({
 
       <View style={styles.links}>
         {mode === 'signin' ? (
-          <View style={styles.linksRow}>
-            <TouchableOpacity onPress={() => { setError(''); setNotice(''); setMode('forgot'); }}>
-              <Text style={styles.link}>{t('auth.link.forgot')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={() => { setError(''); setNotice(''); setMode('signup'); }}>
-              <Text style={styles.link}>{t('auth.link.create')}</Text>
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity onPress={() => switchMode('forgot')}>
+            <Text style={styles.link}>{t('auth.link.forgot')}</Text>
+          </TouchableOpacity>
+        ) : mode === 'signup' ? (
+          <Text style={styles.switchHint}>{t('auth.hint')}</Text>
         ) : (
-          <TouchableOpacity onPress={() => { setError(''); setNotice(''); setMode('signin'); }}>
+          <TouchableOpacity onPress={() => switchMode('signin')}>
             <Text style={styles.link}>{t('auth.link.back')}</Text>
           </TouchableOpacity>
         )}
@@ -164,35 +195,57 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#334155',
   },
-  cardCompact: { marginTop: 12, padding: 12 },
+  cardCompact: { marginTop: 10, padding: 14, borderColor: '#3b4252' },
+  tabs: {
+    flexDirection: 'row',
+    backgroundColor: '#111827',
+    borderRadius: 10,
+    padding: 3,
+    marginBottom: 12,
+  },
+  tab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 8 },
+  tabActive: { backgroundColor: '#2563eb' },
+  tabText: { color: '#94a3b8', fontSize: 12, fontWeight: '700' },
+  tabTextActive: { color: '#ffffff' },
   title: { color: '#ffffff', fontSize: 16, fontWeight: '800', marginBottom: 4, textAlign: 'center' },
   subtitle: { color: '#9ca3af', fontSize: 12, textAlign: 'center', marginBottom: 8 },
-  label: { color: '#e2e8f0', fontSize: 12, fontWeight: '600', marginBottom: 4, marginTop: 10 },
-  input: {
-    backgroundColor: '#1e293b',
-    color: '#ffffff',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    fontSize: 14,
+  label: {
+    color: '#cbd5e1', fontSize: 11, fontWeight: '800',
+    letterSpacing: 0.3, textTransform: 'uppercase',
+    marginBottom: 6, marginTop: 12,
   },
-  error: { color: '#f87171', fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center' },
-  notice: { color: '#34d399', fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center' },
-  primary: {
-    backgroundColor: '#2563eb',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-    marginTop: 14,
+  input: {
+    backgroundColor: '#111827',
+    color: '#ffffff',
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#60a5fa',
+    borderColor: '#374151',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    fontSize: 15,
+  },
+  error: {
+    color: '#fecaca', backgroundColor: '#450a0a', borderRadius: 8,
+    padding: 8, fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center',
+  },
+  notice: {
+    color: '#a7f3d0', backgroundColor: '#052e16', borderRadius: 8,
+    padding: 8, fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center',
+  },
+  primary: {
+    backgroundColor: '#3b82f6',
+    borderRadius: 10,
+    minHeight: 46,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#93c5fd',
   },
   primaryDisabled: { opacity: 0.5 },
   primaryText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
-  links: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 12, gap: 10 },
-  linksRow: { flexDirection: 'row', justifyContent: 'space-between', width: '100%', gap: 10 },
+  links: { alignItems: 'center', marginTop: 12 },
   link: { color: '#60a5fa', fontSize: 12, fontWeight: '600' },
+  switchHint: { color: '#64748b', fontSize: 11, textAlign: 'center', lineHeight: 16 },
   hint: { color: '#6b7280', fontSize: 10.5, marginTop: 12, textAlign: 'center', lineHeight: 15 },
 });

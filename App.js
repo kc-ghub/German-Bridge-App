@@ -44,6 +44,13 @@ import LobbyScreen from './src/features/Lobby/LobbyScreen';
 
 const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
 
+const AUTH_BOOT_TIMEOUT_MS = 4000;
+
+const withTimeout = (promise, ms, fallback = null) => Promise.race([
+  promise,
+  new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+]);
+
 class ErrorBoundary extends Component {
   constructor(props) {
     super(props);
@@ -171,6 +178,7 @@ function AppContent() {
   // Invitee Join Form State (Guest)
   const [joinRoomCode, setJoinRoomCode] = useState('');
   const [joinPasscode, setJoinPasscode] = useState('');
+  const [pendingInviteCode, setPendingInviteCode] = useState(null);
 
   // Active Game & Lobby State
   const [currentRoom, setCurrentRoom] = useState(null);
@@ -330,52 +338,72 @@ function AppContent() {
     }
   };
 
-  // 1. Initialize Anonymous Session & Prioritize Deep-Link URL Over Stale Sessions
+  // 1. Initialize Session & Prioritize Deep-Link URL Over Stale Sessions
   useEffect(() => {
+    let cancelled = false;
+    const watchdog = setTimeout(() => {
+      if (!cancelled) setAuthReady(true);
+    }, AUTH_BOOT_TIMEOUT_MS);
+
     async function initSession() {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const cached = await withTimeout(supabase.auth.getSession(), 2500);
+        const session = cached?.data?.session || null;
         let user = session?.user || null;
+
         if (!user) {
-          const { data, error } = await supabase.auth.signInAnonymously();
-          if (error) throw error;
-          user = data?.user;
+          const anon = await withTimeout(supabase.auth.signInAnonymously(), 4000);
+          if (anon?.error) throw anon.error;
+          user = anon?.data?.user || null;
         }
+
         if (user) {
           setAuthUser(user);
           setUserId(user.id);
           setIsAnonymous(user.is_anonymous ?? true);
+          setAuthReady(true);
 
           if (!user.is_anonymous) {
-            await applyAuthenticatedUser(user);
+            void applyAuthenticatedUser(user);
           }
 
-          const params = typeof window !== 'undefined' && window.location?.search 
-            ? new URLSearchParams(window.location.search) 
+          const searchParams = typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search)
             : null;
-          const urlRoomId = params ? params.get('room') : null;
+          const hashParams = typeof window !== 'undefined'
+            ? new URLSearchParams((window.location.hash || '').replace(/^#/, ''))
+            : null;
+          const urlRoomId = searchParams?.get('room') || hashParams?.get('room') || null;
           const savedSession = getSession('active_game_session');
 
-          if (urlRoomId && savedSession && savedSession.roomId !== urlRoomId) {
-            saveSession('active_game_session', null);
-            setJoinRoomCode(urlRoomId.trim().toUpperCase());
-            setUserRole('guest');
-            setCurrentRoom(null);
-            return;
-          }
+          if (urlRoomId) {
+            const inviteCode = urlRoomId.trim().toUpperCase();
+            const sameRoom = savedSession?.roomId === inviteCode;
 
-          if (urlRoomId && !savedSession) {
-            setJoinRoomCode(urlRoomId.trim().toUpperCase());
-            setUserRole('guest');
-            return;
+            if (savedSession && !sameRoom) {
+              saveSession('active_game_session', null);
+            }
+
+            if (!sameRoom) {
+              setJoinRoomCode(inviteCode);
+              setPendingInviteCode(inviteCode);
+              setUserRole(null);
+              setCurrentRoom(null);
+              return;
+            }
           }
 
           if (savedSession && savedSession.roomId) {
-            const { data: room, error: roomErr } = await supabase
-              .from('rooms')
-              .select('*')
-              .eq('id', savedSession.roomId)
-              .maybeSingle();
+            const roomResult = await withTimeout(
+              supabase
+                .from('rooms')
+                .select('*')
+                .eq('id', savedSession.roomId)
+                .maybeSingle(),
+              3000,
+            );
+            const room = roomResult?.data;
+            const roomErr = roomResult?.error;
 
             if (!roomErr && room && (room.status === 'lobby' || room.status === 'playing')) {
               setNickname(prev => savedSession.nickname || prev);
@@ -386,18 +414,24 @@ function AppContent() {
             }
           }
         }
-    } catch (err) {
-      setErrorLog(t('app.err.sessionInit', { message: err.message }));
-    } finally {
-      setAuthReady(true);
+      } catch (err) {
+        setErrorLog(t('app.err.sessionInit', { message: err.message }));
+      } finally {
+        clearTimeout(watchdog);
+        setAuthReady(true);
+      }
     }
-  }
-  initSession();
-}, []);
+
+    initSession();
+    return () => {
+      cancelled = true;
+      clearTimeout(watchdog);
+    };
+  }, []);
 
   // Auth State Change Listener for automatic email-link login / session refresh
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       const user = session?.user || null;
 
       if (user) {
@@ -412,7 +446,8 @@ function AppContent() {
         ) {
           // Pre-seat auth only: never swap identity while seated at a table.
           if (currentRoomRef.current) return;
-          await applyAuthenticatedUser(user);
+          // Never await Supabase calls inside this callback: it runs under the auth lock.
+          setTimeout(() => { void applyAuthenticatedUser(user); }, 0);
         }
       } else if (event === 'SIGNED_OUT') {
         setAuthUser(null);
@@ -423,6 +458,12 @@ function AppContent() {
     });
     return () => subscription.unsubscribe();
   }, []);
+
+  // A pending invite routes to the join form once a member signs in.
+  useEffect(() => {
+    if (!pendingInviteCode || !authReady || isAnonymous || !userId) return;
+    setUserRole('guest');
+  }, [pendingInviteCode, authReady, isAnonymous, userId]);
 
   // Host screen: load this member's saved matches.
   useEffect(() => {
@@ -786,6 +827,55 @@ function AppContent() {
     }
   };
 
+  const handleUpdateNickname = async (nextNickname) => {
+    const clean = (nextNickname || '').trim();
+    if (!clean) return { ok: false, error: t('account.error.nickname') };
+
+    const uid = authUser?.id || userId;
+    if (!uid) return { ok: false, error: t('app.err.signinNoUser') };
+
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.auth.updateUser({
+        data: { nickname: clean },
+      });
+      if (error) throw error;
+
+      const { error: profileErr } = await supabase
+        .from('profiles')
+        .upsert({ id: uid, nickname: clean }, { onConflict: 'id' });
+      if (profileErr) throw profileErr;
+
+      setNickname(clean);
+      setAuthUser((prev) => (
+        data?.user
+        || (prev ? { ...prev, user_metadata: { ...prev.user_metadata, nickname: clean } } : prev)
+      ));
+      return { ok: true, message: t('account.saved') };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUpdatePassword = async (newPassword) => {
+    if ((newPassword || '').length < 6) {
+      return { ok: false, error: t('account.error.short') };
+    }
+
+    setLoading(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      return { ok: true, message: t('account.passwordUpdated') };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleMemberResendVerification = async (email) => {
     const cleanEmail = (email || '').trim();
     if (!cleanEmail) return { ok: false, error: t('app.err.emailFirst') };
@@ -995,6 +1085,22 @@ function AppContent() {
     }
 
     await runWithLoading(async () => {
+      let effectiveUserId = userId;
+      if (!effectiveUserId) {
+        const { data: anon, error: anonErr } = await supabase.auth.signInAnonymously();
+        if (anonErr) throw anonErr;
+        effectiveUserId = anon?.user?.id || null;
+        if (effectiveUserId) {
+          setUserId(effectiveUserId);
+          setAuthUser(anon.user);
+          setIsAnonymous(true);
+          setAuthenticatedEmail('');
+        }
+      }
+      if (!effectiveUserId) {
+        throw new Error(t('app.err.sessionInit', { message: 'no user session' }));
+      }
+
       const { data: room, error: roomError } = await supabase
         .from('rooms')
         .select('*')
@@ -1016,7 +1122,7 @@ function AppContent() {
       await supabase
         .from('profiles')
         .upsert(
-          { id: userId, nickname: nickname.trim() || 'Player' },
+          { id: effectiveUserId, nickname: nickname.trim() || 'Player' },
           { onConflict: 'id' },
         );
 
@@ -1045,18 +1151,18 @@ function AppContent() {
       const savedGameLocked = Boolean(room.saved_game_id)
         || (Array.isArray(allowedPlayerIds) && allowedPlayerIds.length > 0);
       if (savedGameLocked) {
-        if (!Array.isArray(allowedPlayerIds) || !allowedPlayerIds.includes(userId)) {
+        if (!Array.isArray(allowedPlayerIds) || !allowedPlayerIds.includes(effectiveUserId)) {
           throw new Error(t('lobby.err.savedPlayersOnly'));
         }
 
-        const originalSeat = room.game_state?.seatAssignments?.[userId];
+        const originalSeat = room.game_state?.seatAssignments?.[effectiveUserId];
         if (Number.isInteger(originalSeat)) {
           const { error: seatErr } = await supabase
             .from('room_players')
             .upsert(
               {
                 room_id: room.id,
-                user_id: userId,
+                user_id: effectiveUserId,
                 seat_number: originalSeat,
                 status: 'active',
               },
@@ -1074,6 +1180,7 @@ function AppContent() {
 
       setUserRole('guest');
       setCurrentRoom(room);
+      setPendingInviteCode(null);
     });
   };
 
@@ -1731,6 +1838,11 @@ function AppContent() {
         setJoinRoomCode={setJoinRoomCode}
         joinPasscode={joinPasscode}
         setJoinPasscode={setJoinPasscode}
+        pendingInviteCode={pendingInviteCode}
+        onDismissInvite={() => {
+          setPendingInviteCode(null);
+          setJoinRoomCode('');
+        }}
         currentRoom={currentRoom}
         players={players}
         userId={userId}
@@ -1738,6 +1850,8 @@ function AppContent() {
         onMemberSignIn={handleMemberSignIn}
         onMemberSignUp={handleMemberSignUp}
         onMemberSignOut={handleMemberSignOut}
+        onUpdateNickname={handleUpdateNickname}
+        onUpdatePassword={handleUpdatePassword}
         onResendVerification={handleMemberResendVerification}
         onForgotPassword={handleMemberForgotPassword}
         selectedGameType={selectedGameType}

@@ -24,6 +24,8 @@ export default function LobbyScreen({
   setJoinRoomCode,
   joinPasscode,
   setJoinPasscode,
+  pendingInviteCode = null,
+  onDismissInvite,
   currentRoom,
   players,
   userId,
@@ -31,6 +33,8 @@ export default function LobbyScreen({
   onMemberSignIn,
   onMemberSignUp,
   onMemberSignOut,
+  onUpdateNickname,
+  onUpdatePassword,
   onResendVerification,
   onForgotPassword,
   selectedGameType,
@@ -53,6 +57,12 @@ export default function LobbyScreen({
 }) {
   const { t, language } = useLanguage();
   const [showHomeAuth, setShowHomeAuth] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
+  const [accountNickname, setAccountNickname] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [accountPassword2, setAccountPassword2] = useState('');
+  const [accountError, setAccountError] = useState('');
+  const [accountNotice, setAccountNotice] = useState('');
   const [swapSourceSeat, setSwapSourceSeat] = useState(null);
   const [selectedSavedGame, setSelectedSavedGame] = useState(null);
   const memberCount = players.filter(p => p.is_anonymous === false).length;
@@ -172,10 +182,46 @@ export default function LobbyScreen({
 
           {renderStatusBanner()}
 
+          {pendingInviteCode && !showHomeAuth ? (
+            <View style={styles.inviteCard}>
+              <Text style={styles.inviteTitle}>
+                {t('home.invite.title', { code: pendingInviteCode })}
+              </Text>
+              <Text style={styles.inviteBody}>{t('home.invite.body')}</Text>
+              {isAnonymous ? (
+                <>
+                  <TouchableOpacity
+                    style={[styles.button, styles.inviteJoin]}
+                    onPress={() => setUserRole('guest')}
+                  >
+                    <Text style={styles.btnText}>{t('home.invite.joinGuest')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.inviteSignIn}
+                    onPress={() => setShowHomeAuth(true)}
+                  >
+                    <Text style={styles.inviteSignInText}>{t('home.invite.signInJoin')}</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <TouchableOpacity
+                  style={[styles.button, styles.inviteJoin]}
+                  onPress={() => setUserRole('guest')}
+                >
+                  <Text style={styles.btnText}>{t('home.invite.join')}</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.inviteDismiss} onPress={onDismissInvite}>
+                <Text style={styles.inviteDismissText}>{t('home.invite.dismiss')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
           {!authReady ? (
             <Text style={styles.homeChecking}>{t('home.checking')}</Text>
           ) : (
             <>
+              {(!isAnonymous || !showHomeAuth) ? (
               <View style={[styles.authStatus, isAnonymous ? styles.authStatusGuest : styles.authStatusMember]}>
                 <View style={styles.authStatusText}>
                   <Text style={styles.authBadge}>
@@ -191,11 +237,27 @@ export default function LobbyScreen({
                   ) : null}
                 </View>
                 {!isAnonymous ? (
-                  <TouchableOpacity style={styles.homeSignOut} onPress={onMemberSignOut}>
-                    <Text style={styles.homeSignOutText}>{t('home.signOut')}</Text>
-                  </TouchableOpacity>
+                  <View style={styles.homeAccountActions}>
+                    <TouchableOpacity
+                      style={styles.homeAccount}
+                      onPress={() => {
+                        setAccountNickname(nickname);
+                        setAccountPassword('');
+                        setAccountPassword2('');
+                        setAccountError('');
+                        setAccountNotice('');
+                        setShowAccount(true);
+                      }}
+                    >
+                      <Text style={styles.homeAccountText}>{t('account.button')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.homeSignOut} onPress={onMemberSignOut}>
+                      <Text style={styles.homeSignOutText}>{t('home.signOut')}</Text>
+                    </TouchableOpacity>
+                  </View>
                 ) : null}
               </View>
+              ) : null}
 
               {isAnonymous ? (
                 <>
@@ -231,7 +293,7 @@ export default function LobbyScreen({
                 <Text style={styles.hostPrompt}>{t('home.signInToHost')}</Text>
               ) : null}
 
-              <TouchableOpacity style={styles.button} onPress={() => setUserRole('guest')}>
+              <TouchableOpacity style={[styles.button, styles.joinButton]} onPress={() => setUserRole('guest')}>
                 <Text style={styles.btnText}>{t('app.role.guest')}</Text>
               </TouchableOpacity>
             </>
@@ -677,6 +739,99 @@ export default function LobbyScreen({
           </View>
         </Modal>
       ) : null}
+
+      {showAccount ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setShowAccount(false)}>
+          <View style={styles.savedModalOverlay}>
+            <ScrollView contentContainerStyle={styles.accountScroll} keyboardShouldPersistTaps="handled">
+              <View style={styles.savedModalCard}>
+                <Text style={styles.savedModalTitle}>{t('account.title')}</Text>
+                <Text style={styles.savedModalMeta}>{authenticatedEmail}</Text>
+
+                <Text style={styles.label}>{t('account.nickname')}</Text>
+                <TextInput
+                  style={styles.input}
+                  value={accountNickname}
+                  onChangeText={setAccountNickname}
+                  placeholder={t('account.nicknamePlaceholder')}
+                  placeholderTextColor="#6b7280"
+                  autoCapitalize="words"
+                  editable={!loading}
+                />
+                <TouchableOpacity
+                  style={styles.accountPrimary}
+                  disabled={loading}
+                  onPress={async () => {
+                    setAccountError('');
+                    setAccountNotice('');
+                    const res = await onUpdateNickname(accountNickname);
+                    if (res.ok) setAccountNotice(res.message || t('account.saved'));
+                    else setAccountError(res.error || t('account.error.nickname'));
+                  }}
+                >
+                  <Text style={styles.accountPrimaryText}>{t('account.saveNickname')}</Text>
+                </TouchableOpacity>
+
+                <Text style={[styles.label, { marginTop: 18 }]}>{t('account.passwordSection')}</Text>
+                <TextInput
+                  style={styles.input}
+                  value={accountPassword}
+                  onChangeText={setAccountPassword}
+                  placeholder={t('account.newPassword')}
+                  placeholderTextColor="#6b7280"
+                  secureTextEntry
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  editable={!loading}
+                />
+                <TextInput
+                  style={[styles.input, { marginTop: 8 }]}
+                  value={accountPassword2}
+                  onChangeText={setAccountPassword2}
+                  placeholder={t('account.confirmPassword')}
+                  placeholderTextColor="#6b7280"
+                  secureTextEntry
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  editable={!loading}
+                />
+                <TouchableOpacity
+                  style={styles.accountPrimary}
+                  disabled={loading}
+                  onPress={async () => {
+                    setAccountError('');
+                    setAccountNotice('');
+                    if (accountPassword !== accountPassword2) {
+                      setAccountError(t('account.error.mismatch'));
+                      return;
+                    }
+                    const res = await onUpdatePassword(accountPassword);
+                    if (res.ok) {
+                      setAccountNotice(res.message || t('account.passwordUpdated'));
+                      setAccountPassword('');
+                      setAccountPassword2('');
+                    } else {
+                      setAccountError(res.error || t('account.error.short'));
+                    }
+                  }}
+                >
+                  <Text style={styles.accountPrimaryText}>{t('account.updatePassword')}</Text>
+                </TouchableOpacity>
+
+                {accountError ? <Text style={styles.accountError}>{accountError}</Text> : null}
+                {accountNotice ? <Text style={styles.accountNotice}>{accountNotice}</Text> : null}
+
+                <TouchableOpacity
+                  style={styles.savedModalCancel}
+                  onPress={() => setShowAccount(false)}
+                >
+                  <Text style={styles.savedModalCancelText}>{t('account.close')}</Text>
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </Modal>
+      ) : null}
     </>
   );
 }
@@ -714,20 +869,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    padding: 12,
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#374151',
-    marginBottom: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 0,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderLeftWidth: 3,
+    borderRadius: 0,
+    marginBottom: 10,
     gap: 8,
   },
-  authStatusGuest: { borderColor: '#475569' },
-  authStatusMember: { borderColor: '#10b981' },
+  authStatusGuest: { borderLeftColor: '#64748b' },
+  authStatusMember: { borderLeftColor: '#10b981' },
   authStatusText: { flex: 1, minWidth: 0 },
-  authBadge: { color: '#60a5fa', fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
+  authBadge: {
+    color: '#93c5fd',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+    alignSelf: 'flex-start',
+    backgroundColor: '#1e293b',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
   authIdentity: { color: '#ffffff', fontSize: 14, fontWeight: '700', marginTop: 2 },
   authEmail: { color: '#9ca3af', fontSize: 11, marginTop: 1 },
+  homeAccountActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  homeAccount: {
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#475569',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+  },
+  homeAccountText: { color: '#cbd5e1', fontSize: 11, fontWeight: '700' },
   homeSignOut: {
     backgroundColor: '#7f1d1d',
     borderWidth: 1,
@@ -738,7 +915,23 @@ const styles = StyleSheet.create({
   },
   homeSignOutText: { color: '#fecaca', fontSize: 11, fontWeight: '700' },
   hostButton: { backgroundColor: '#10b981', marginTop: 12 },
+  joinButton: { marginTop: 12 },
   hostPrompt: { color: '#f59e0b', fontSize: 11, fontWeight: '600', textAlign: 'center', marginTop: 6, marginBottom: 4 },
+  inviteCard: {
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#8b5cf6',
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+  },
+  inviteTitle: { color: '#ddd6fe', fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  inviteBody: { color: '#c4b5fd', fontSize: 11, textAlign: 'center', marginTop: 4, marginBottom: 8, lineHeight: 16 },
+  inviteJoin: { backgroundColor: '#7c3aed', borderColor: '#c4b5fd', marginTop: 0 },
+  inviteSignIn: { alignItems: 'center', paddingVertical: 8, marginTop: 4 },
+  inviteSignInText: { color: '#c4b5fd', fontSize: 12, fontWeight: '800' },
+  inviteDismiss: { alignItems: 'center', paddingVertical: 4, marginTop: 2 },
+  inviteDismissText: { color: '#6b7280', fontSize: 10.5, fontWeight: '600' },
   hostStatusBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1085,5 +1278,44 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     textAlign: 'center',
+  },
+  accountScroll: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    paddingVertical: 20,
+    width: '100%',
+    alignItems: 'center',
+  },
+  accountPrimary: {
+    backgroundColor: '#2563eb',
+    borderRadius: 8,
+    paddingVertical: 10,
+    alignItems: 'center',
+    marginTop: 10,
+  },
+  accountPrimaryText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  accountError: {
+    color: '#fecaca',
+    backgroundColor: '#450a0a',
+    borderRadius: 8,
+    padding: 8,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 10,
+  },
+  accountNotice: {
+    color: '#a7f3d0',
+    backgroundColor: '#052e16',
+    borderRadius: 8,
+    padding: 8,
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+    marginTop: 10,
   },
 });
