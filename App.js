@@ -1111,12 +1111,12 @@ function AppContent() {
       setErrorLog(t('app.err.guestNickname'));
       return;
     }
-    const cleanCode = joinRoomCode.trim().toUpperCase();
+    const cleanCode = joinRoomCode.trim();
     if (!cleanCode || !joinPasscode.trim()) {
       setErrorLog(t('app.err.joinFields'));
       return;
     }
-    if (!/^[A-Z0-9]{3,4}$/.test(cleanCode)) {
+    if (!/^\d{4,10}$/.test(cleanCode)) {
       setErrorLog(t('app.err.joinCodeFormat'));
       return;
     }

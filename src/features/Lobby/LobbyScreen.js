@@ -473,10 +473,10 @@ export default function LobbyScreen({
             style={styles.input}
             placeholder={t('lobby.guest.codePlaceholder')}
             placeholderTextColor="#6b7280"
-            autoCapitalize="characters"
-            maxLength={4}
+            keyboardType="number-pad"
+            maxLength={10}
             value={joinRoomCode}
-            onChangeText={(text) => setJoinRoomCode(text.toUpperCase())}
+            onChangeText={(text) => setJoinRoomCode(text.replace(/\D/g, ''))}
           />
 
           <Text style={styles.label}>{t('lobby.guest.passcode')}</Text>
