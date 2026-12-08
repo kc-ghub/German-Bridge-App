@@ -166,12 +166,14 @@ export default function LobbyScreen({
   return (
     <>
       {currentRoom?.status !== 'playing' ? (
-        <View style={styles.lobbyHeader}>
-          <View style={styles.lobbyHeaderLeft}>
+        <View style={[styles.lobbyHeader, !currentRoom && styles.lobbyHeaderHome]}>
+          <View style={styles.lobbyHeaderCenter}>
             <Text style={styles.lobbyHeaderTitle}>{t('app.title')} 🃏</Text>
             <Text style={styles.lobbyHeaderSubtitle}>{t('app.subtitle')}</Text>
           </View>
-          <LanguageSwitcher />
+          <View style={styles.lobbyHeaderLanguage}>
+            <LanguageSwitcher />
+          </View>
         </View>
       ) : null}
 
@@ -1247,18 +1249,27 @@ const styles = StyleSheet.create({
   swapRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 6 },
   swapText: { color: '#38bdf8', fontSize: 11, fontWeight: '800' },
   lobbyHeader: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     width: '100%',
     maxWidth: 600,
     alignSelf: 'center',
     marginBottom: 10,
-    gap: 10,
+    minHeight: 40,
   },
-  lobbyHeaderLeft: { flex: 1, minWidth: 0 },
-  lobbyHeaderTitle: { color: '#ffffff', fontSize: 20, fontWeight: '800' },
-  lobbyHeaderSubtitle: { color: '#9ca3af', fontSize: 10.5, marginTop: 1 },
+  lobbyHeaderHome: { maxWidth: 400 },
+  lobbyHeaderCenter: { alignItems: 'center', paddingHorizontal: 86 },
+  lobbyHeaderLanguage: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
+  lobbyHeaderTitle: { color: '#ffffff', fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  lobbyHeaderSubtitle: { color: '#9ca3af', fontSize: 10.5, marginTop: 1, textAlign: 'center' },
   savedModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.7)',

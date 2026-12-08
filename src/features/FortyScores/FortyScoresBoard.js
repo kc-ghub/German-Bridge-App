@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
+  Animated, Easing,
 } from 'react-native';
 import {
   PHASES,
@@ -121,6 +122,8 @@ export default function FortyScoresBoard({
   const prevLastTrickKey = useRef(null);
   const faultTimer = useRef(null);
   const autoNoFlipRef = useRef(false);
+  const kittyFlash = useRef(new Animated.Value(1)).current;
+  const kittyFlashLoop = useRef(null);
 
   const playerName = (seat) => players.find((p) => p.seat_number === seat)?.nickname
     || t('app.seat', { seat });
@@ -410,11 +413,58 @@ export default function FortyScoresBoard({
   // Host/fallback-driven, deterministic kitty reveal.
   useEffect(() => {
     if (phase !== PHASES.KITTY_REVEAL || !canDriveKittyReveal || pause) return undefined;
+    const total = gs.kittyReveal?.cards?.length || 0;
+    const onDecidingCard = total > 0 && gs.kittyRevealIndex >= total - 1;
+    const delay = onDecidingCard ? 2000 : 700;
     const timer = setTimeout(() => {
       commit((s) => revealNextKittyCard(s), { background: true });
-    }, 700);
+    }, delay);
     return () => clearTimeout(timer);
-  }, [phase, gs.kittyRevealIndex, canDriveKittyReveal, pause]);
+  }, [phase, gs.kittyRevealIndex, gs.kittyReveal?.cards?.length, canDriveKittyReveal, pause]);
+
+  // Flash the deciding kitty card during the 2-second hold.
+  useEffect(() => {
+    const total = gs.kittyReveal?.cards?.length || 0;
+    const onDecidingCard = phase === PHASES.KITTY_REVEAL
+      && total > 0
+      && gs.kittyRevealIndex >= total - 1
+      && !gs.kittyRevealDone;
+
+    if (!onDecidingCard) {
+      if (kittyFlashLoop.current) {
+        kittyFlashLoop.current.stop();
+        kittyFlashLoop.current = null;
+      }
+      kittyFlash.setValue(1);
+      return undefined;
+    }
+
+    kittyFlash.setValue(1);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(kittyFlash, {
+          toValue: 0.55,
+          duration: 450,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(kittyFlash, {
+          toValue: 1,
+          duration: 450,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    kittyFlashLoop.current = loop;
+    loop.start();
+
+    return () => {
+      loop.stop();
+      kittyFlashLoop.current = null;
+      kittyFlash.setValue(1);
+    };
+  }, [phase, gs.kittyRevealIndex, gs.kittyReveal?.cards?.length, gs.kittyRevealDone, kittyFlash]);
 
   // Keep the final trick on the felt briefly before the scoring controls appear.
   useEffect(() => {
@@ -612,7 +662,12 @@ export default function FortyScoresBoard({
     return (
       <View style={[styles.pod, active && styles.podActive, paused && styles.podPaused]}>
         <Text style={styles.podName} numberOfLines={1}>{player?.nickname || t('app.player')}</Text>
-        <Text style={styles.podLevel} numberOfLines={1}>
+        <Text
+          style={styles.podLevel}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+        >
           {teamLabel(seat)} · {t('board.levelShort', { level: gs.teams?.[teamOfSeat(seat)]?.level || '—' })}
         </Text>
         {paused ? <Text style={styles.podPausedText}>⏸ {t('pause.short')}</Text> : null}
@@ -1190,17 +1245,29 @@ export default function FortyScoresBoard({
             <Text style={styles.modalTitle}>{t('board.kittyRevealTitle')}</Text>
             <Text style={styles.centerHint}>{t('board.kittyRevealHint')}</Text>
             <View style={styles.kittyRevealRow}>
-              {(gs.kittyReveal?.cards || []).slice(0, (gs.kittyRevealIndex || 0) + 1).map((card, idx) => (
-                <View
-                  key={card.id}
-                  style={[
-                    styles.kittyRevealCard,
-                    card.id === gs.kittyReveal?.decidingCardId && styles.kittyRevealDeciding,
-                  ]}
-                >
-                  {renderCard(card, { fan: true, index: idx })}
-                </View>
-              ))}
+              {(gs.kittyReveal?.cards || []).slice(0, (gs.kittyRevealIndex || 0) + 1).map((card, idx) => {
+                const isDeciding = card.id === gs.kittyReveal?.decidingCardId;
+                return (
+                  <Animated.View
+                    key={card.id}
+                    style={[
+                      styles.kittyRevealCard,
+                      isDeciding && styles.kittyRevealDeciding,
+                      isDeciding && !gs.kittyRevealDone && {
+                        opacity: kittyFlash,
+                        transform: [{
+                          scale: kittyFlash.interpolate({
+                            inputRange: [0.5, 1],
+                            outputRange: [1.08, 1],
+                          }),
+                        }],
+                      },
+                    ]}
+                  >
+                    {renderCard(card, { fan: true, index: idx })}
+                  </Animated.View>
+                );
+              })}
             </View>
             {gs.kittyReveal?.suit ? (
               <Text style={styles.kittyRevealSuit}>
@@ -1436,13 +1503,13 @@ const styles = StyleSheet.create({
     padding: 8, justifyContent: 'center', height: 250, minHeight: 250,
   },
   pod: {
-    width: 68, minHeight: 58, backgroundColor: '#0f172a', borderRadius: 10, borderWidth: 1,
+    width: 76, minHeight: 58, backgroundColor: '#0f172a', borderRadius: 10, borderWidth: 1,
     borderColor: '#334155', padding: 5, alignItems: 'center',
   },
   podActive: { borderColor: '#38bdf8', backgroundColor: '#132238' },
   podTeam: { color: '#60a5fa', fontSize: 9, fontWeight: '800' },
   podName: { color: '#ffffff', fontSize: 11, fontWeight: '700', marginTop: 2 },
-  podLevel: { color: '#cbd5e1', fontSize: 9, fontWeight: '700', marginTop: 1 },
+  podLevel: { color: '#cbd5e1', fontSize: 8.5, fontWeight: '700', marginTop: 1 },
   crown: { color: '#fbbf24', fontSize: 10, fontWeight: '800', marginTop: 2 },
   centerTitle: { color: '#ffffff', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
   centerHint: { color: '#cbd5e1', fontSize: 11, textAlign: 'center', marginTop: 3 },
@@ -1521,7 +1588,15 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap', gap: 4, marginTop: 12, minHeight: 70,
   },
   kittyRevealCard: { borderRadius: 8, padding: 2, borderWidth: 2, borderColor: 'transparent' },
-  kittyRevealDeciding: { borderColor: '#fbbf24', backgroundColor: 'rgba(251,191,36,0.2)' },
+  kittyRevealDeciding: {
+    borderColor: '#fbbf24',
+    backgroundColor: 'rgba(251,191,36,0.2)',
+    shadowColor: '#fbbf24',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    elevation: 8,
+  },
   kittyRevealSuit: {
     color: '#fef3c7', fontSize: 13, fontWeight: '800',
     textAlign: 'center', marginTop: 10,
