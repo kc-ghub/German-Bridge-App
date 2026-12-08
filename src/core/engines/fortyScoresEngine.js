@@ -572,6 +572,11 @@ function findKittyTrumpSuit(state, levelRank) {
     }
   }
 
+  if (decidingIndex === -1 && state.kitty.length > 0) {
+    // No level card or non-joker fallback: at least reveal the first kitty card.
+    decidingIndex = 0;
+  }
+
   if (decidingIndex === -1) return { suit: null, decidingIndex: -1, cards: [] };
 
   const cards = state.kitty.slice(0, decidingIndex + 1).map((card) => ({

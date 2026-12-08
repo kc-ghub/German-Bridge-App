@@ -1269,11 +1269,15 @@ export default function FortyScoresBoard({
                 );
               })}
             </View>
-            {gs.kittyReveal?.suit ? (
-              <Text style={styles.kittyRevealSuit}>
-                {t('board.trump')}: {SUIT_SYMBOL[gs.kittyReveal.suit] || gs.kittyReveal.suit}
-              </Text>
-            ) : null}
+            {(() => {
+              const total = gs.kittyReveal?.cards?.length || 0;
+              const decidingVisible = total > 0 && (gs.kittyRevealIndex ?? 0) >= total - 1;
+              return decidingVisible && gs.kittyReveal?.suit ? (
+                <Text style={styles.kittyRevealSuit}>
+                  {t('board.trump')}: {SUIT_SYMBOL[gs.kittyReveal.suit] || gs.kittyReveal.suit}
+                </Text>
+              ) : null;
+            })()}
           </View>
         </View>
       </Modal>

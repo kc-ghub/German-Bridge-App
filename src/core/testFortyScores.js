@@ -1008,6 +1008,46 @@ test('kitty reveal advances deterministically and completes', () => {
   eq(state.kittyRevealDone, true);
 });
 
+test('kitty reveal keeps the full prefix through a deciding card at index 2', () => {
+  const state = createHandState({
+    isOpenBanker: false,
+    bankerSeat: 1,
+    teams: { A: { level: '7' }, B: { level: '5' } },
+    kitty: [c('D', '4'), c('S', '9'), c('H', '7'), c('S', 'A'), c('C', '3'), c('D', '6')],
+  });
+
+  resolveNoFlip(state);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  eq(state.kittyReveal.cards.length, 3, 'all cards 0..2 are in the prefix');
+  eq(state.kittyReveal.decidingCardId, 'H-7');
+  eq(state.kittyRevealIndex, 0);
+
+  revealNextKittyCard(state);
+  eq(state.kittyRevealIndex, 1);
+  revealNextKittyCard(state);
+  eq(state.kittyRevealIndex, 2);
+  eq(state.phase, PHASES.KITTY_REVEAL, 'still holding deciding card');
+  revealNextKittyCard(state);
+  eq(state.phase !== PHASES.KITTY_REVEAL, true);
+});
+
+test('kitty reveal falls back to the first card when no non-joker is present', () => {
+  const state = createHandState({
+    isOpenBanker: false,
+    bankerSeat: 1,
+    teams: { A: { level: '7' }, B: { level: '5' } },
+    kitty: [
+      makeCard('JOKER', 'JOKER_BIG'),
+      makeCard('JOKER', 'JOKER_SMALL'),
+    ],
+  });
+
+  resolveNoFlip(state);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  eq(state.kittyReveal.cards.length, 1);
+  eq(state.kittyReveal.decidingCardId, state.kittyReveal.cards[0].id);
+});
+
 test('kitty reveal is held while paused', () => {
   const state = createHandState({
     isOpenBanker: false,
