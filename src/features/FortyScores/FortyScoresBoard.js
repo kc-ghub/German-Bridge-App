@@ -25,6 +25,7 @@ import {
   dealNextCard,
 } from '../../core/engines/fortyScoresEngine.js';
 import { soundManager } from '../../services/soundManager';
+import { getPause, isSeatPaused } from '../../core/gamePause.js';
 import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
 
@@ -40,6 +41,8 @@ export default function FortyScoresBoard({
   setIsSoundMuted,
   onSaveGame,
   onCommit,
+  onPauseGame,
+  onResumeGame,
   onLeaveTable,
   onExit,
 }) {
@@ -56,19 +59,25 @@ export default function FortyScoresBoard({
   const [showLastTrick, setShowLastTrick] = useState(false);
   const [showBuried, setShowBuried] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [historyTab, setHistoryTab] = useState('scoring');
   const [scoringRevealed, setScoringRevealed] = useState(true);
   const [flipPending, setFlipPending] = useState(false);
   const [dealNonce, setDealNonce] = useState(0);
   const [heldTrick, setHeldTrick] = useState(null);
   const [faultPreview, setFaultPreview] = useState(null);
+  const [kittyRevealCount, setKittyRevealCount] = useState(0);
+  const [showKittyReveal, setShowKittyReveal] = useState(false);
+  const kittyRevealKeyRef = useRef(null);
   const [now, setNow] = useState(Date.now());
   const [stallNow, setStallNow] = useState(Date.now());
 
   const gs = currentRoom?.game_state || {};
+  const pause = getPause(gs);
   const phase = gs.phase;
   const players = gs.players || [];
   const myPlayer = players.find((p) => p.user_id === userId);
   const mySeat = myPlayer?.seat_number ?? null;
+  const isMySeatPaused = mySeat != null && isSeatPaused(gs, mySeat);
   const myTeam = mySeat ? teamOfSeat(mySeat) : null;
   const bankerSeat = gs.bankerSeat ?? null;
   const bankerTeam = gs.bankerTeam ?? null;
@@ -150,7 +159,7 @@ export default function FortyScoresBoard({
     && !gs.revolution?.usedSeats?.includes(mySeat)
     && pointsOfCards(myHand) === 0;
   const iAmPartnerOfCaller = pendingCaller != null && mySeat === partnerSeat(pendingCaller);
-  const isMyTurn = phase === PHASES.PLAYING && mySeat != null && mySeat === nextToAct;
+  const isMyTurn = phase === PHASES.PLAYING && mySeat != null && mySeat === nextToAct && !isMySeatPaused;
   const buriedCount = phase === PHASES.BURYING && isBanker ? selected.length : 0;
   const buriedCards = gs.buriedCards || [];
   const buriedCardsCount = buriedCards.length;
@@ -161,9 +170,11 @@ export default function FortyScoresBoard({
     || phase === PHASES.MATCH_OVER
   );
 
-  const flipSecondsLeft = gs.flipDeadlineAt
-    ? Math.max(0, Math.ceil((gs.flipDeadlineAt - now) / 1000))
-    : null;
+  const flipSecondsLeft = pause?.flipRemainingMs != null
+    ? Math.max(0, Math.ceil(pause.flipRemainingMs / 1000))
+    : gs.flipDeadlineAt
+      ? Math.max(0, Math.ceil((gs.flipDeadlineAt - now) / 1000))
+      : null;
 
   const activeTrickPoints = heldTrick && played.length === 0
     ? (heldTrick.points || 0)
@@ -337,7 +348,7 @@ export default function FortyScoresBoard({
   };
 
   const handleFlipTrump = async () => {
-    if (flipPendingRef.current || gs.trumpSuit || !flipSelected) return;
+    if (isMySeatPaused || flipPendingRef.current || gs.trumpSuit || !flipSelected) return;
     flipPendingRef.current = true;
     setFlipPending(true);
     try {
@@ -388,6 +399,40 @@ export default function FortyScoresBoard({
     return undefined;
   }, [gs.lastTrick]);
 
+  // Reveal the kitty sequentially only up to the deciding card.
+  useEffect(() => {
+    const reveal = gs.kittyReveal;
+    if (!reveal?.cards?.length) {
+      kittyRevealKeyRef.current = null;
+      setShowKittyReveal(false);
+      return undefined;
+    }
+
+    const key = `${gs.handNumber}:${reveal.startedAt}`;
+    if (kittyRevealKeyRef.current === key) return undefined;
+    kittyRevealKeyRef.current = key;
+    setKittyRevealCount(1);
+    setShowKittyReveal(true);
+
+    let count = 1;
+    let hideTimer = null;
+    const timer = setInterval(() => {
+      count += 1;
+      if (count >= reveal.cards.length) {
+        setKittyRevealCount(reveal.cards.length);
+        clearInterval(timer);
+        hideTimer = setTimeout(() => setShowKittyReveal(false), 1400);
+      } else {
+        setKittyRevealCount(count);
+      }
+    }, 650);
+
+    return () => {
+      clearInterval(timer);
+      if (hideTimer) clearTimeout(hideTimer);
+    };
+  }, [gs.kittyReveal, gs.handNumber]);
+
   // Keep the final trick on the felt briefly before the scoring controls appear.
   useEffect(() => {
     if (phase !== PHASES.SCORING || !gs.lastTrick) {
@@ -434,21 +479,24 @@ export default function FortyScoresBoard({
     if (!canDriveDeal || phase !== PHASES.DEALING) return undefined;
     if (userActionBusy || flipPending) return undefined;
     if ((gs.dealtCount || 0) >= 48) return undefined;
+    const nextDealSeat = gs.dealQueue?.[gs.dealtCount]?.seat;
+    if (nextDealSeat != null && isSeatPaused(gs, nextDealSeat)) return undefined;
     const timer = setTimeout(async () => {
       await commit((s) => dealNextCard(s), { background: true });
       setDealNonce((n) => n + 1);
     }, 400);
     return () => clearTimeout(timer);
-  }, [canDriveDeal, phase, gs.dealtCount, dealNonce, userActionBusy, flipPending]);
+  }, [canDriveDeal, phase, gs.dealtCount, dealNonce, userActionBusy, flipPending, gs.pause?.bySeat, gs.pause?.active]);
 
   // Host auto-resolves the flip window when the countdown expires.
   useEffect(() => {
     if (!canDriveDeal || phase !== PHASES.TRUMP_FLIP || !gs.flipDeadlineAt) return;
+    if (pause) return;
     if (flipSecondsLeft > 0) return;
     if (autoNoFlipRef.current) return;
     autoNoFlipRef.current = true;
     commit((s) => resolveNoFlip(s));
-  }, [canDriveDeal, phase, gs.flipDeadlineAt, flipSecondsLeft]);
+  }, [canDriveDeal, phase, gs.flipDeadlineAt, flipSecondsLeft, pause]);
 
   const teamLabel = (seat) => t(teamOfSeat(seat) === 'A' ? 'board.teamA' : 'board.teamB');
 
@@ -459,7 +507,7 @@ export default function FortyScoresBoard({
 
   const renderCard = (card, options = {}) => {
     const {
-      selectable = false, inHand = false, index = 0, fan = false,
+      selectable = false, inHand = false, index = 0, fan = false, stacked = false,
     } = options;
     const isSelected = selected.includes(card.id);
     const joker = isJoker(card);
@@ -490,6 +538,7 @@ export default function FortyScoresBoard({
           isSelected && styles.playingCardSelected,
           !inHand && styles.trickCard,
           !inHand && fan && index > 0 && { marginLeft: -20, zIndex: index + 1 },
+          !inHand && stacked && index > 0 && { marginTop: -34, zIndex: index + 1 },
           inHand && {
             width: handCardWidth,
             marginLeft: index === 0 ? 0 : (gap ? 8 : overlap),
@@ -557,11 +606,16 @@ export default function FortyScoresBoard({
     const cards = faultPreview && faultPreview.seat === seat
       ? faultPreview.attemptedCards
       : play.cards;
+    const isSouth = quadrant === 'south';
     return (
-      <View style={styles.quadrantPlay}>
-        <Text style={styles.trickSeat} numberOfLines={1}>{playerName(seat)}</Text>
-        <View style={styles.trickCards}>
-          {cards.map((card, idx) => renderCard(card, { fan: true, index: idx }))}
+      <View
+        style={styles.trickPlay}
+        accessibilityLabel={`${playerName(seat)} played ${cards.map((c) => `${c.rank}${SUIT_SYMBOL[c.suit] || ''}`).join(', ')}`}
+      >
+        <View style={isSouth ? styles.trickPlayRow : styles.trickPlayColumn}>
+          {cards.map((card, idx) => (isSouth
+            ? renderCard(card, { fan: true, index: idx })
+            : renderCard(card, { stacked: true, index: idx })))}
         </View>
       </View>
     );
@@ -571,12 +625,14 @@ export default function FortyScoresBoard({
     if (seat == null) return <View style={styles.pod} />;
     const player = players.find((p) => p.seat_number === seat);
     const active = phase === PHASES.PLAYING && nextToAct === seat;
+    const paused = isSeatPaused(gs, seat);
     return (
-      <View style={[styles.pod, active && styles.podActive]}>
+      <View style={[styles.pod, active && styles.podActive, paused && styles.podPaused]}>
         <Text style={styles.podName} numberOfLines={1}>{player?.nickname || t('app.player')}</Text>
         <Text style={styles.podLevel} numberOfLines={1}>
           {teamLabel(seat)} · {t('board.levelShort', { level: gs.teams?.[teamOfSeat(seat)]?.level || '—' })}
         </Text>
+        {paused ? <Text style={styles.podPausedText}>⏸ {t('pause.short')}</Text> : null}
         {bankerSeat === seat ? <Text style={styles.crown}>👑 {t('board.banker')}</Text> : null}
       </View>
     );
@@ -587,21 +643,24 @@ export default function FortyScoresBoard({
     : t('board.turn.waiting', { name: playerName(nextToAct) });
 
   const topTurnText = (() => {
-    if (phase === PHASES.PLAYING) return turnBanner;
-    if (phase === PHASES.DEALING) {
-      return `${t('board.phase.dealing')}\n${t('board.dealing.progress', { dealt: gs.dealtCount || 0 })}`;
-    }
-    if (phase === PHASES.TRUMP_FLIP) {
-      return `${t('board.phase.flip')}${flipSecondsLeft != null
-        ? `\n${t('board.flipCountdown', { seconds: flipSecondsLeft })}`
-        : ''}`;
-    }
-    if (phase === PHASES.BURYING) return `${t('board.phase.burying')}\n${buriedCount}/6`;
-    if (phase === PHASES.REVOLUTION) return t('board.phase.revolution');
-    if (phase === PHASES.SCORING) return t('board.phase.scoring');
-    if (phase === PHASES.HAND_COMPLETE) return t('board.phase.complete');
-    if (phase === PHASES.MATCH_OVER) return t('board.phase.over');
-    return t('board.phase.dealing');
+    const baseText = (() => {
+      if (phase === PHASES.PLAYING) return turnBanner;
+      if (phase === PHASES.DEALING) {
+        return `${t('board.phase.dealing')}\n${t('board.dealing.progress', { dealt: gs.dealtCount || 0 })}`;
+      }
+      if (phase === PHASES.TRUMP_FLIP) {
+        return `${t('board.phase.flip')}${flipSecondsLeft != null
+          ? `\n${t('board.flipCountdown', { seconds: flipSecondsLeft })}`
+          : ''}`;
+      }
+      if (phase === PHASES.BURYING) return `${t('board.phase.burying')}\n${buriedCount}/6`;
+      if (phase === PHASES.REVOLUTION) return t('board.phase.revolution');
+      if (phase === PHASES.SCORING) return t('board.phase.scoring');
+      if (phase === PHASES.HAND_COMPLETE) return t('board.phase.complete');
+      if (phase === PHASES.MATCH_OVER) return t('board.phase.over');
+      return t('board.phase.dealing');
+    })();
+    return pause ? `${t('pause.notice', { name: pause.byName })}\n${baseText}` : baseText;
   })();
 
   const renderCenter = () => {
@@ -656,7 +715,11 @@ export default function FortyScoresBoard({
           ) : null}
           <Text style={styles.centerHint}>{t('board.flipHint', { rank: requiredLevel || '—' })}</Text>
           <View style={styles.row}>
-            <TouchableOpacity style={styles.secondary} onPress={() => commit((s) => resolveNoFlip(s))}>
+            <TouchableOpacity
+              style={[styles.secondary, isMySeatPaused && styles.disabled]}
+              disabled={isMySeatPaused}
+              onPress={() => commit((s) => resolveNoFlip(s))}
+            >
               <Text style={styles.secondaryText}>{t('board.noFlip')}</Text>
             </TouchableOpacity>
           </View>
@@ -665,28 +728,28 @@ export default function FortyScoresBoard({
     }
 
     if (phase === PHASES.REVOLUTION) {
-      const revealed = (gs.kitty || []).find((c) => c.revealed);
+      const revealedSuit = gs.kittyReveal?.suit;
       return (
         <View>
           <Text style={styles.centerTitle}>{t('board.phase.revolution')}</Text>
-          {gs.isKittyInvertedBanker && revealed ? (
-            <Text style={styles.centerHint}>{t('board.kittyRevealed', { suit: revealed.suit })}</Text>
+          {gs.isKittyInvertedBanker && revealedSuit ? (
+            <Text style={styles.centerHint}>{t('board.kittyRevealed', { suit: revealedSuit })}</Text>
           ) : null}
           {pendingCaller != null ? (
             <Text style={styles.centerHint}>{t('board.revolutionPending', { seat: pendingCaller })}</Text>
           ) : null}
           {iAmPartnerOfCaller ? (
             <View style={styles.row}>
-              <TouchableOpacity style={styles.primary} onPress={() => commit((s) => answerRevolution(s, mySeat, true))}>
+              <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => answerRevolution(s, mySeat, true))}>
                 <Text style={styles.primaryText}>{t('board.approve')}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.secondary} onPress={() => commit((s) => answerRevolution(s, mySeat, false))}>
+              <TouchableOpacity style={[styles.secondary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => answerRevolution(s, mySeat, false))}>
                 <Text style={styles.secondaryText}>{t('board.decline')}</Text>
               </TouchableOpacity>
             </View>
           ) : null}
           {canCallRevolution ? (
-            <TouchableOpacity style={styles.danger} onPress={() => commit((s) => callRevolution(s, mySeat))}>
+            <TouchableOpacity style={[styles.danger, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => callRevolution(s, mySeat))}>
               <Text style={styles.dangerText}>{t('board.revolutionCall')}</Text>
             </TouchableOpacity>
           ) : null}
@@ -717,38 +780,48 @@ export default function FortyScoresBoard({
     if (phase === PHASES.PLAYING) {
       return (
         <View>
-          {faultPreview ? (
-            <Text style={styles.faultBanner}>
-              {t('board.fault', {
-                seat: faultPreview.seat,
-                card: faultPreview.playedCardId,
-                team: teamOfSeat(faultPreview.seat),
-                level: faultPreview.teamLevelAfter,
-              })}
-            </Text>
-          ) : null}
-          {heldTrick && played.length === 0 ? (
-            <Text style={styles.trickWonBanner}>
-              {t('board.trickWon', { name: playerName(heldTrick.winnerSeat) })}
-            </Text>
-          ) : null}
-          <View style={styles.trickQuadrant}>
-            <View style={styles.quadrantNorth}>{trickPlayView('north')}</View>
-            <View style={styles.quadrantMiddle}>
-              <View style={[styles.quadrantSide, styles.quadrantWest]}>
-                {trickPlayView('west')}
-              </View>
-              <View style={[styles.quadrantSide, styles.quadrantEast]}>
-                {trickPlayView('east')}
-              </View>
+          <View style={styles.trickStage}>
+            <View style={[styles.trickAnchor, styles.anchorNorth]}>
+              {trickPlayView('north')}
             </View>
-            <View style={styles.quadrantSouth}>{trickPlayView('south')}</View>
+            <View style={[styles.trickAnchor, styles.anchorWest]}>
+              {trickPlayView('west')}
+            </View>
+            <View style={[styles.trickAnchor, styles.anchorEast]}>
+              {trickPlayView('east')}
+            </View>
+            <View style={[styles.trickAnchor, styles.anchorSouth]}>
+              {trickPlayView('south')}
+            </View>
+
+            <View style={styles.tableNoticeSlot} pointerEvents="none">
+              {pause ? (
+                <Text style={styles.tableNoticePause}>
+                  {isSeatPaused(gs, nextToAct)
+                    ? t('pause.waiting', { name: pause.byName })
+                    : t('pause.notice', { name: pause.byName })}
+                </Text>
+              ) : faultPreview ? (
+                <Text style={styles.faultBanner}>
+                  {t('board.fault', {
+                    seat: faultPreview.seat,
+                    card: faultPreview.playedCardId,
+                    team: teamOfSeat(faultPreview.seat),
+                    level: faultPreview.teamLevelAfter,
+                  })}
+                </Text>
+              ) : heldTrick && played.length === 0 ? (
+                <Text style={styles.trickWonBanner}>
+                  {t('board.trickWon', { name: playerName(heldTrick.winnerSeat) })}
+                </Text>
+              ) : activeTrickPoints > 0 ? (
+                <Text style={styles.trickPointsPill}>
+                  {t('board.trickPoints', { points: activeTrickPoints })}
+                </Text>
+              ) : null}
+            </View>
           </View>
-          {activeTrickPoints > 0 ? (
-            <Text style={styles.trickPointsPill}>
-              {t('board.trickPoints', { points: activeTrickPoints })}
-            </Text>
-          ) : null}
+
           {selectedCards.length > 0 ? (
             <Text style={[styles.selectionPill, !selectionInfo.valid && styles.selectionInvalid]}>
               {selectionInfo.label}
@@ -763,21 +836,25 @@ export default function FortyScoresBoard({
         return (
           <View>
             <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
-            <View style={styles.trickQuadrant}>
-              <View style={styles.quadrantNorth}>{trickPlayView('north', gs.lastTrick.plays)}</View>
-              <View style={styles.quadrantMiddle}>
-                <View style={[styles.quadrantSide, styles.quadrantWest]}>
-                  {trickPlayView('west', gs.lastTrick.plays)}
-                </View>
-                <View style={[styles.quadrantSide, styles.quadrantEast]}>
-                  {trickPlayView('east', gs.lastTrick.plays)}
-                </View>
+            <View style={styles.trickStage}>
+              <View style={[styles.trickAnchor, styles.anchorNorth]}>
+                {trickPlayView('north', gs.lastTrick.plays)}
               </View>
-              <View style={styles.quadrantSouth}>{trickPlayView('south', gs.lastTrick.plays)}</View>
+              <View style={[styles.trickAnchor, styles.anchorWest]}>
+                {trickPlayView('west', gs.lastTrick.plays)}
+              </View>
+              <View style={[styles.trickAnchor, styles.anchorEast]}>
+                {trickPlayView('east', gs.lastTrick.plays)}
+              </View>
+              <View style={[styles.trickAnchor, styles.anchorSouth]}>
+                {trickPlayView('south', gs.lastTrick.plays)}
+              </View>
+              <View style={styles.tableNoticeSlot} pointerEvents="none">
+                <Text style={styles.trickWonBanner}>
+                  {t('board.trickWon', { name: playerName(gs.lastTrick.winnerSeat) })}
+                </Text>
+              </View>
             </View>
-            <Text style={styles.trickWonBanner}>
-              {t('board.trickWon', { name: playerName(gs.lastTrick.winnerSeat) })}
-            </Text>
           </View>
         );
       }
@@ -788,7 +865,7 @@ export default function FortyScoresBoard({
             {t('board.captured')}: {gs.capturedPoints?.[attackerTeam] ?? 0}
           </Text>
           {(isHost || isBanker) ? (
-            <TouchableOpacity style={styles.primary} onPress={() => commit((s) => scoreHand(s))}>
+            <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => scoreHand(s))}>
               <Text style={styles.primaryText}>{t('board.scoreHand')}</Text>
             </TouchableOpacity>
           ) : null}
@@ -822,7 +899,7 @@ export default function FortyScoresBoard({
             </>
           ) : null}
           {(isHost || isBanker) ? (
-            <TouchableOpacity style={styles.primary} onPress={() => commit((s) => startNextHand(s))}>
+            <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => startNextHand(s))}>
               <Text style={styles.primaryText}>{t('board.nextHand')}</Text>
             </TouchableOpacity>
           ) : null}
@@ -863,8 +940,8 @@ export default function FortyScoresBoard({
       && flipEligible.length > 0) {
       return (
         <TouchableOpacity
-          style={[styles.floatingAction, (!flipSelected || flipPending) && styles.disabled]}
-          disabled={!flipSelected || flipPending}
+          style={[styles.floatingAction, (!flipSelected || flipPending || isMySeatPaused) && styles.disabled]}
+          disabled={!flipSelected || flipPending || isMySeatPaused}
           onPress={handleFlipTrump}
           hitSlop={{ top: 10, bottom: 10, left: 14, right: 14 }}
         >
@@ -876,8 +953,8 @@ export default function FortyScoresBoard({
     if (phase === PHASES.BURYING && isBanker) {
       return (
         <TouchableOpacity
-          style={[styles.floatingAction, selected.length !== 6 && styles.disabled]}
-          disabled={selected.length !== 6}
+          style={[styles.floatingAction, (selected.length !== 6 || isMySeatPaused) && styles.disabled]}
+          disabled={selected.length !== 6 || isMySeatPaused}
           onPress={() => commit((s) => buryKitty(s, mySeat, selected))}
         >
           <Text style={styles.primaryText}>
@@ -933,6 +1010,14 @@ export default function FortyScoresBoard({
         <View style={styles.hudRow2}>
           <TouchableOpacity style={styles.hudButton} onPress={() => setShowHistory(true)}>
             <Text style={styles.hudButtonText}>{t('board.historyButton')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.hudButton, pause && styles.pauseButtonActive]}
+            onPress={pause ? onResumeGame : onPauseGame}
+          >
+            <Text style={styles.hudButtonText}>
+              {pause ? t('pause.resume') : t('pause.button')}
+            </Text>
           </TouchableOpacity>
           {canViewBuried ? (
             <TouchableOpacity style={styles.hudButton} onPress={() => setShowBuried(true)}>
@@ -1006,7 +1091,7 @@ export default function FortyScoresBoard({
           {gs.dealtCount != null && gs.dealtCount < 48 ? ` • ${gs.dealtCount}/48` : ''}
         </Text>
         <View style={styles.handRow}>
-          {myHand.map((card, idx) => renderCard(card, { selectable: true, inHand: true, index: idx }))}
+          {myHand.map((card, idx) => renderCard(card, { selectable: !isMySeatPaused, inHand: true, index: idx }))}
         </View>
       </View>
 
@@ -1089,11 +1174,96 @@ export default function FortyScoresBoard({
         </View>
       </Modal>
 
+      <Modal visible={showKittyReveal} transparent animationType="fade" onRequestClose={() => setShowKittyReveal(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{t('board.kittyRevealTitle')}</Text>
+            <Text style={styles.centerHint}>{t('board.kittyRevealHint')}</Text>
+            <View style={styles.kittyRevealRow}>
+              {(gs.kittyReveal?.cards || []).slice(0, kittyRevealCount).map((card, idx) => (
+                <View
+                  key={card.id}
+                  style={[
+                    styles.kittyRevealCard,
+                    card.id === gs.kittyReveal?.decidingCardId && styles.kittyRevealDeciding,
+                  ]}
+                >
+                  {renderCard(card, { fan: true, index: idx })}
+                </View>
+              ))}
+            </View>
+            {gs.kittyReveal?.suit ? (
+              <Text style={styles.kittyRevealSuit}>
+                {t('board.trump')}: {SUIT_SYMBOL[gs.kittyReveal.suit] || gs.kittyReveal.suit}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={showHistory} transparent animationType="fade" onRequestClose={() => setShowHistory(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t('board.historyTitle')}</Text>
-            {(gs.trickHistory || []).length > 0 ? (
+
+            <View style={styles.historyTabs}>
+              <TouchableOpacity
+                style={[styles.historyTab, historyTab === 'scoring' && styles.historyTabActive]}
+                onPress={() => setHistoryTab('scoring')}
+              >
+                <Text style={[styles.historyTabText, historyTab === 'scoring' && styles.historyTabTextActive]}>
+                  {t('board.historyScoringTab')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.historyTab, historyTab === 'tricks' && styles.historyTabActive]}
+                onPress={() => setHistoryTab('tricks')}
+              >
+                <Text style={[styles.historyTabText, historyTab === 'tricks' && styles.historyTabTextActive]}>
+                  {t('board.historyTricksTab')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {historyTab === 'scoring' ? (
+              (gs.handResults || []).length > 0 ? (
+                <ScrollView style={styles.historyScroll}>
+                  {[...(gs.handResults || [])].reverse().map((hand) => (
+                    <View key={`hand-${hand.handNumber}`} style={styles.historyRow}>
+                      <View style={styles.historyHeader}>
+                        <Text style={styles.historyTrick}>
+                          {t('board.historyHandRow', { hand: hand.handNumber })}
+                        </Text>
+                        <Text style={styles.historyPoints}>
+                          {t('board.pts', { points: hand.totalPoints })}
+                        </Text>
+                      </View>
+                      <Text style={styles.historyWinner}>
+                        {t('board.historyHandSummary', {
+                          captured: hand.capturedPoints,
+                          bonus: hand.buriedBonus,
+                        })}
+                      </Text>
+                      <Text style={styles.historyRunning}>
+                        {t('board.historyLevels', {
+                          aBefore: hand.levelsBefore?.A || '—',
+                          aAfter: hand.levelsAfter?.A || '—',
+                          bBefore: hand.levelsBefore?.B || '—',
+                          bAfter: hand.levelsAfter?.B || '—',
+                        })}
+                      </Text>
+                      <Text style={styles.historyPlay}>
+                        {t(hand.bankerStays ? 'board.historyBankerStays' : 'board.historyAttackersTake', {
+                          seat: hand.bankerSeat,
+                        })}
+                      </Text>
+                    </View>
+                  ))}
+                </ScrollView>
+              ) : (
+                <Text style={styles.centerHint}>{t('board.historyScoringEmpty')}</Text>
+              )
+            ) : (gs.trickHistory || []).length > 0 ? (
               <ScrollView style={styles.historyScroll}>
                 {gs.trickHistory.map((trick) => (
                   <View key={trick.trickNumber} style={styles.historyRow}>
@@ -1125,6 +1295,7 @@ export default function FortyScoresBoard({
             ) : (
               <Text style={styles.centerHint}>{t('board.historyEmpty')}</Text>
             )}
+
             <TouchableOpacity style={styles.secondary} onPress={() => setShowHistory(false)}>
               <Text style={styles.secondaryText}>{t('board.close')}</Text>
             </TouchableOpacity>
@@ -1252,7 +1423,7 @@ const styles = StyleSheet.create({
   sidePod: { justifyContent: 'center' },
   center: {
     flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', borderRadius: 12,
-    padding: 8, justifyContent: 'space-between', height: 250, minHeight: 250,
+    padding: 8, justifyContent: 'center', height: 250, minHeight: 250,
   },
   pod: {
     width: 68, minHeight: 58, backgroundColor: '#0f172a', borderRadius: 10, borderWidth: 1,
@@ -1308,6 +1479,38 @@ const styles = StyleSheet.create({
   trickRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 },
   trickGroup: { alignItems: 'center' },
   trickSeat: { color: '#9ca3af', fontSize: 9, marginBottom: 2 },
+  trickStage: { position: 'relative', width: '100%', height: 196 },
+  trickAnchor: { position: 'absolute', zIndex: 10 },
+  anchorNorth: { top: 0, left: 0, right: 0, alignItems: 'center' },
+  anchorSouth: { bottom: 0, left: 0, right: 0, alignItems: 'center' },
+  anchorWest: { left: 0, top: 0, bottom: 0, justifyContent: 'center', alignItems: 'flex-start' },
+  anchorEast: { right: 0, top: 0, bottom: 0, justifyContent: 'center', alignItems: 'flex-end' },
+  tableNoticeSlot: {
+    position: 'absolute', top: '50%', left: 24, right: 24,
+    transform: [{ translateY: -16 }], zIndex: 30, alignItems: 'center',
+  },
+  tableNoticePause: {
+    color: '#fef3c7', backgroundColor: 'rgba(120, 53, 15, 0.92)',
+    borderWidth: 1, borderColor: '#f59e0b', borderRadius: 8,
+    paddingVertical: 5, paddingHorizontal: 10, fontSize: 11,
+    fontWeight: '800', textAlign: 'center',
+  },
+  trickPlay: { alignItems: 'center' },
+  trickPlayRow: { flexDirection: 'row' },
+  trickPlayColumn: { alignItems: 'center' },
+  podPaused: { borderColor: '#f59e0b', backgroundColor: '#3b2a12' },
+  podPausedText: { color: '#fbbf24', fontSize: 9, fontWeight: '800', marginTop: 2 },
+  pauseButtonActive: { borderColor: '#f59e0b' },
+  kittyRevealRow: {
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
+    flexWrap: 'wrap', gap: 4, marginTop: 12, minHeight: 70,
+  },
+  kittyRevealCard: { borderRadius: 8, padding: 2, borderWidth: 2, borderColor: 'transparent' },
+  kittyRevealDeciding: { borderColor: '#fbbf24', backgroundColor: 'rgba(251,191,36,0.2)' },
+  kittyRevealSuit: {
+    color: '#fef3c7', fontSize: 13, fontWeight: '800',
+    textAlign: 'center', marginTop: 10,
+  },
   trickCards: { flexDirection: 'row', gap: 2 },
   trickQuadrant: { width: '100%', marginTop: 4, minHeight: 96 },
   quadrantNorth: { alignItems: 'center' },
@@ -1321,6 +1524,14 @@ const styles = StyleSheet.create({
   quadrantSouth: { alignItems: 'center' },
   quadrantPlay: { alignItems: 'center' },
   historyScroll: { maxHeight: 360 },
+  historyTabs: {
+    flexDirection: 'row', backgroundColor: '#111827', borderRadius: 9,
+    padding: 3, marginBottom: 8, gap: 3,
+  },
+  historyTab: { flex: 1, paddingVertical: 7, alignItems: 'center', borderRadius: 7 },
+  historyTabActive: { backgroundColor: '#2563eb' },
+  historyTabText: { color: '#94a3b8', fontSize: 11, fontWeight: '800' },
+  historyTabTextActive: { color: '#ffffff' },
   historyRow: {
     borderTopWidth: 1, borderTopColor: '#334155', paddingVertical: 6,
   },

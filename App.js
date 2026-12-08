@@ -34,6 +34,7 @@ import {
 import { getGameConfig } from './src/core/gameRegistry';
 import { LanguageProvider, useLanguage } from './src/i18n/LanguageContext';
 import { createMatch as createFortyMatch, startHand as startFortyHand } from './src/core/engines/fortyScoresEngine.js';
+import { pauseTable, resumeTable, isSeatPaused, isTablePaused } from './src/core/gamePause.js';
 import FortyScoresBoard from './src/features/FortyScores/FortyScoresBoard';
 import { soundManager } from './src/services/soundManager';
 import ScorecardModal from './src/features/Scorecard/ScorecardModal';
@@ -672,6 +673,10 @@ function AppContent() {
       setRoundCountdown(null);
       return;
     }
+    if (isTablePaused(currentRoom?.game_state)) {
+      setRoundCountdown(null);
+      return;
+    }
 
     const config = currentRoom.game_state.config || { requireManualNextRound: false, nextRoundDelaySeconds: 5 };
     if (config.requireManualNextRound) {
@@ -698,7 +703,7 @@ function AppContent() {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [currentRoom?.game_state?.phase, currentRoom?.game_state?.roundNumber]);
+  }, [currentRoom?.game_state?.phase, currentRoom?.game_state?.roundNumber, currentRoom?.game_state?.pause?.active, currentRoom?.game_state?.pause?.bySeat]);
 
   // Trick hold timer for completed tricks
   useEffect(() => {
@@ -1065,6 +1070,38 @@ function AppContent() {
     }
 
     return { ok: false, error: 'state changed' };
+  };
+
+  const handlePauseTable = async () => {
+    if (!currentRoom?.game_state) return { ok: false };
+    const me = (players || []).find((p) => p.user_id === userId)
+      || (currentRoom.game_state.players || []).find((p) => p.user_id === userId);
+    if (!me) return { ok: false, error: 'no seat' };
+
+    const seat = Number(me.seat_number);
+    const message = t('pause.message');
+    const next = JSON.parse(JSON.stringify(currentRoom.game_state));
+    try {
+      pauseTable(next, seat, me.nickname || nickname, message);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+
+    return handleFortyScoresCommit(
+      next,
+      (state) => pauseTable(state, seat, me.nickname || nickname, message),
+    );
+  };
+
+  const handleResumeTable = async () => {
+    if (!currentRoom?.game_state) return { ok: false };
+    const next = JSON.parse(JSON.stringify(currentRoom.game_state));
+    try {
+      resumeTable(next);
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+    return handleFortyScoresCommit(next, (state) => resumeTable(state));
   };
 
   // 6. Invitee Joins Game Table
@@ -1445,7 +1482,7 @@ function AppContent() {
           : `${activeGameConfig.label} • R${gsNow.roundNumber}/${gsNow.totalRounds}`,
         p_game_type: activeGameConfig.id,
         p_player_ids: gsNow.players.map(p => p.user_id),
-        p_game_state: gsNow,
+        p_game_state: { ...gsNow, pause: null },
         p_saved_game_id: currentRoom.saved_game_id || null,
       });
       if (error) throw error;
@@ -1547,6 +1584,7 @@ function AppContent() {
   const handlePlaceBid = async (bidValue) => {
     if (!currentRoom?.game_state) return;
     const gs = currentRoom.game_state;
+    if (isSeatPaused(gs, gs.activeSeat)) return;
     const mySeat = getPlayerSeat(gs, userId);
     if (gs.phase !== 'bidding' || gs.activeSeat !== mySeat) return;
 
@@ -1590,6 +1628,7 @@ function AppContent() {
 
   // 11. Play Card & Resolve Trick / Scoring
   const handlePlayCard = async (cardIndex, playedCard) => {
+    if (isSeatPaused(currentRoom?.game_state, currentRoom?.game_state?.activeSeat)) return;
     if (!currentRoom?.game_state || loading) return;
     const gs = currentRoom.game_state;
     const mySeat = getPlayerSeat(gs, userId);
@@ -1731,6 +1770,7 @@ function AppContent() {
 
   // 12. Next Round Progression (Auto/Manual Handler)
   const handleNextRound = async () => {
+    if (isTablePaused(currentRoom?.game_state)) return;
     if (!currentRoom?.game_state || currentRoom.host_id !== userId) return;
     const gs = currentRoom.game_state;
 
@@ -1902,6 +1942,8 @@ function AppContent() {
             setIsSoundMuted={setIsSoundMuted}
             onSaveGame={handleSaveGame}
             onCommit={handleFortyScoresCommit}
+            onPauseGame={handlePauseTable}
+            onResumeGame={handleResumeTable}
             onLeaveTable={handleLeaveTable}
             onExit={handleLeaveTable}
           />
@@ -1928,6 +1970,8 @@ function AppContent() {
           setShowScoreModal={setShowScoreModal}
           onPlaceBid={handlePlaceBid}
           onPlayCard={handlePlayCard}
+          onPauseGame={handlePauseTable}
+          onResumeGame={handleResumeTable}
           onNextRound={handleNextRound}
           onEndGame={handleEndGame}
           onResetToLobby={handleResetToLobby}

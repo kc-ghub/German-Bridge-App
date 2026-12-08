@@ -229,7 +229,7 @@ export default function LobbyScreen({
                   </Text>
                   <Text style={styles.authIdentity} numberOfLines={1}>
                     {isAnonymous
-                      ? t('home.guestHint')
+                      ? t('home.guestMode')
                       : (nickname.trim() || authenticatedEmail || t('app.signedIn'))}
                   </Text>
                   {!isAnonymous && authenticatedEmail ? (
@@ -289,13 +289,13 @@ export default function LobbyScreen({
               >
                 <Text style={styles.btnText}>{t('app.role.host')}</Text>
               </TouchableOpacity>
-              {isAnonymous ? (
-                <Text style={styles.hostPrompt}>{t('home.signInToHost')}</Text>
-              ) : null}
 
               <TouchableOpacity style={[styles.button, styles.joinButton]} onPress={() => setUserRole('guest')}>
                 <Text style={styles.btnText}>{t('app.role.guest')}</Text>
               </TouchableOpacity>
+              {isAnonymous ? (
+                <Text style={styles.hostPrompt}>{t('home.guestHelper')}</Text>
+              ) : null}
             </>
           )}
         </View>
@@ -1186,7 +1186,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     width: '100%',
-    maxWidth: 600,
+    maxWidth: 400,
+    alignSelf: 'center',
     marginBottom: 10,
   },
   savedModalOverlay: {

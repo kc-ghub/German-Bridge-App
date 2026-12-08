@@ -2,6 +2,8 @@
 // Pure rules engine for 四十分 (40 Scores) — 4 players, fixed 2v2, 54 cards.
 // No React Native / Supabase dependencies. Node-testable ES module.
 
+import { ensureSeatNotPaused, isSeatPaused } from '../gamePause.js';
+
 export const SUITS = ['S', 'H', 'D', 'C'];
 export const LEVEL_ORDER = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
 export const JOKER_BIG = 'JOKER_BIG';
@@ -341,6 +343,9 @@ export function createMatch(options = {}) {
     revolution: { usedSeats: [], pendingCallerSeat: null },
     lastFault: null,
     scoreResult: null,
+    handResults: [],
+    kittyReveal: null,
+    pause: null,
     nextHand: null,
     matchWinner: null,
     version: 0,
@@ -432,6 +437,7 @@ export function startHand(state, options = {}) {
   state.lastTrick = null;
   state.trickHistory = [];
   state.capturedPoints = { A: 0, B: 0 };
+  state.kittyReveal = null;
   state.revolution = { usedSeats: [], pendingCallerSeat: null };
   state.lastFault = null;
   state.scoreResult = null;
@@ -455,6 +461,7 @@ export function dealNextCard(state) {
   if (state.dealtCount >= 48) throw fail('DEAL_COMPLETE', 'all cards already dealt');
 
   const entry = state.dealQueue[state.dealtCount];
+  if (isSeatPaused(state, entry.seat)) throw fail('DEAL_PAUSED', 'next seat is paused');
   state.hands[entry.seat].push(entry.card);
   state.hands[entry.seat] = sortHand(
     state.hands[entry.seat],
@@ -483,6 +490,7 @@ export function dealNextCard(state) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function flipTrump(state, seat, cardId) {
+  ensureSeatNotPaused(state, seat);
   if (state.trumpSuit) throw fail('FLIP_CLOSED', 'trump already set');
   if (state.phase !== PHASES.TRUMP_FLIP && state.phase !== PHASES.DEALING) {
     throw fail('WRONG_PHASE', `expected DEALING/TRUMP_FLIP, got ${state.phase}`);
@@ -535,19 +543,34 @@ export function flipTrump(state, seat, cardId) {
 }
 
 function findKittyTrumpSuit(state, levelRank) {
-  const levelCard = state.kitty.find((card) => !isJoker(card) && card.rank === levelRank);
-  if (levelCard) {
-    levelCard.revealed = true;
-    return levelCard.suit;
+  let decidingIndex = state.kitty.findIndex(
+    (card) => !isJoker(card) && card.rank === levelRank,
+  );
+
+  if (decidingIndex === -1) {
+    let bestValue = -1;
+    for (let index = 0; index < state.kitty.length; index += 1) {
+      const card = state.kitty[index];
+      if (isJoker(card)) continue;
+      if (card.value > bestValue) {
+        bestValue = card.value;
+        decidingIndex = index;
+      }
+    }
   }
-  let best = null;
-  for (const card of state.kitty) {
-    if (isJoker(card)) continue;
-    if (!best || card.value > best.value) best = card;
-  }
-  if (!best) return null;
-  best.revealed = true;
-  return best.suit;
+
+  if (decidingIndex === -1) return { suit: null, decidingIndex: -1, cards: [] };
+
+  const cards = state.kitty.slice(0, decidingIndex + 1).map((card) => ({
+    ...card,
+    revealed: true,
+  }));
+  return {
+    suit: state.kitty[decidingIndex].suit,
+    decidingIndex,
+    decidingCardId: state.kitty[decidingIndex].id,
+    cards,
+  };
 }
 
 export function attackerHasZeroPointHand(state) {
@@ -578,7 +601,16 @@ export function resolveNoFlip(state) {
 
   state.bankerLevel = state.handLevel;
   state.attackerLevel = state.teams[otherTeam(state.bankerTeam)].level;
-  state.trumpSuit = findKittyTrumpSuit(state, state.handLevel);
+  const kittyTrump = findKittyTrumpSuit(state, state.handLevel);
+  state.trumpSuit = kittyTrump.suit;
+  state.kittyReveal = kittyTrump.decidingIndex >= 0
+    ? {
+        cards: kittyTrump.cards,
+        decidingCardId: kittyTrump.decidingCardId,
+        suit: kittyTrump.suit,
+        startedAt: Date.now(),
+      }
+    : null;
   state.flipDeadlineAt = null;
   state.phase = PHASES.REVOLUTION;
   autoSkipRevolution(state);
@@ -599,6 +631,7 @@ export function beginBurying(state) {
 
 export function buryKitty(state, seat, cardIds) {
   ensurePhase(state, PHASES.BURYING);
+  ensureSeatNotPaused(state, seat);
   if (seat !== state.bankerSeat) throw fail('NOT_BANKER', String(seat));
   if (!Array.isArray(cardIds) || cardIds.length !== 6) {
     throw fail('BURY_COUNT', 'must bury exactly 6 cards');
@@ -629,6 +662,7 @@ export function buryKitty(state, seat, cardIds) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function callRevolution(state, seat) {
+  ensureSeatNotPaused(state, seat);
   ensurePhase(state, PHASES.REVOLUTION);
   if (state.revolution.pendingCallerSeat) throw fail('REVOLUTION_PENDING', 'call already pending');
   if (teamOfSeat(seat) === state.bankerTeam) throw fail('NOT_ATTACKER', String(seat));
@@ -643,6 +677,7 @@ export function callRevolution(state, seat) {
 }
 
 export function answerRevolution(state, seat, approve, options = {}) {
+  ensureSeatNotPaused(state, seat);
   ensurePhase(state, PHASES.REVOLUTION);
   const caller = state.revolution.pendingCallerSeat;
   if (!caller) throw fail('NO_PENDING_REVOLUTION', 'nothing to answer');
@@ -773,6 +808,7 @@ function resolveTrick(state) {
 
 export function playCards(state, seat, cardIds) {
   ensurePhase(state, PHASES.PLAYING);
+  ensureSeatNotPaused(state, seat);
   if (!state.hands[seat]) throw fail('BAD_SEAT', String(seat));
   if (!Array.isArray(cardIds) || cardIds.length === 0) {
     throw fail('NO_CARDS', 'empty play');
@@ -957,6 +993,7 @@ export function scoreHand(state) {
 
   const band = computeScoreBand(totalPoints, wonLastTrick);
   const targetTeam = band.bankerStays ? bankerTeam : attackerTeam;
+  const levelsBefore = { A: state.teams.A.level, B: state.teams.B.level };
   const levelResult = applyLevelDelta(
     state.teams[targetTeam],
     band.delta,
@@ -988,6 +1025,17 @@ export function scoreHand(state) {
     wonMatch: levelResult.wonMatch,
     matchWinner: levelResult.wonMatch ? targetTeam : null,
   };
+
+  state.handResults = [
+    ...(state.handResults || []),
+    {
+      ...state.scoreResult,
+      handNumber: state.handNumber,
+      bankerSeat: state.bankerSeat,
+      levelsBefore,
+      levelsAfter: state.scoreResult.levels,
+    },
+  ];
 
   if (levelResult.wonMatch) {
     state.phase = PHASES.MATCH_OVER;

@@ -6,6 +6,8 @@ import { supabase } from '../../../supabaseClient';
 import BidWheel from './BidWheel';
 import HandView from './HandView';
 import { sortHand, calculateForbiddenBid, isFinalBidder, getPlayerSeat } from '../../core/gameEngine';
+import { getOpponentSlots, getRelativeSeatOrder, SEAT_SLOT_STYLES } from '../shared/seatLayout';
+import { getPause, isSeatPaused } from '../../core/gamePause.js';
 
 const GameBoard = ({
   currentRoom,
@@ -28,6 +30,8 @@ const GameBoard = ({
   setShowScoreModal,
   onPlaceBid,
   onPlayCard,
+  onPauseGame,
+  onResumeGame,
   onNextRound,
   onEndGame,
   onResetToLobby,
@@ -154,6 +158,70 @@ const GameBoard = ({
     return suit === 'Hearts' || suit === 'Diamonds' ? '#dc2626' : '#0f172a';
   };
 
+  const gs = currentRoom?.game_state || {};
+  const pause = getPause(gs);
+  const boardPlayers = gs.players || players || [];
+  const mySeat = boardPlayers.find((p) => p.user_id === userId)?.seat_number;
+  const compactRing = boardPlayers.length > 4;
+  const opponentSlotKeys = getOpponentSlots(boardPlayers.length);
+  const relativeOpponents = getRelativeSeatOrder(boardPlayers, mySeat);
+  const opponentBySlot = opponentSlotKeys.reduce((acc, slot, idx) => {
+    if (relativeOpponents[idx]) acc[slot] = relativeOpponents[idx];
+    return acc;
+  }, {});
+
+  const renderRingPod = (player, slot) => {
+    if (!player) return null;
+    const activeTurn = String(gs.activeSeat) === String(player.seat_number);
+    const paused = isSeatPaused(gs, player.seat_number);
+    const cardsLeft = gs.hands?.[player.user_id]?.length || 0;
+    const bid = gs.bids?.[player.user_id];
+    return (
+      <View
+        style={[
+          styles.ringSlot,
+          SEAT_SLOT_STYLES[slot],
+          compactRing && styles.ringSlotCompact,
+        ]}
+      >
+        <View style={[styles.ringPod, activeTurn && styles.ringPodActive, paused && styles.ringPodPaused]}>
+          <Text style={styles.ringPodName} numberOfLines={1}>{player.nickname || t('app.player')}</Text>
+          <Text style={styles.ringPodMeta} numberOfLines={1}>
+            {cardsLeft} 🂠{bid != null ? ` · ${bid}` : ''}
+          </Text>
+          {paused ? <Text style={styles.ringPodPause}>⏸</Text> : null}
+        </View>
+        {renderPlayedCardForSeat(player.seat_number, slot)}
+      </View>
+    );
+  };
+
+  const renderPlayedCardForSeat = (seatNumber, slot) => {
+    const activeTrick = gs.trick || [];
+    const lastTrick = gs.lastTrickResult;
+    const showingLast = activeTrick.length === 0 && lastTrick?.cards?.length > 0 && trickHold;
+    const cards = showingLast ? lastTrick.cards : activeTrick;
+    const play = (cards || []).find((entry) => {
+      const player = boardPlayers.find((p) => p.user_id === entry.user_id);
+      return Number(player?.seat_number) === Number(seatNumber);
+    });
+    if (!play?.card) return <View style={styles.ringCardPlaceholder} />;
+    const suitColor = getSuitColor(play.card.suit);
+    return (
+      <View
+        style={[styles.ringCard, compactRing && styles.ringCardCompact]}
+        accessibilityLabel={`${getPlayerName(play.user_id)} played ${play.card.rank}${getSuitSymbol(play.card.suit)}`}
+      >
+        <Text style={[styles.ringCardRank, compactRing && styles.ringCardRankCompact, { color: suitColor }]}>
+          {play.card.rank}
+        </Text>
+        <Text style={[styles.ringCardSuit, compactRing && styles.ringCardSuitCompact, { color: suitColor }]}>
+          {getSuitSymbol(play.card.suit)}
+        </Text>
+      </View>
+    );
+  };
+
   return (
     <View style={styles.cardWide}>
       <View style={styles.topHUD}>
@@ -184,6 +252,12 @@ const GameBoard = ({
             </TouchableOpacity>
           )}
           <TouchableOpacity
+            onPress={pause ? onResumeGame : onPauseGame}
+            style={[styles.hudButton, pause && styles.pauseHudButton]}
+          >
+            <Text style={styles.hudButtonText}>{pause ? t('pause.resume') : t('pause.button')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             onPress={() => setShowScoreModal(true)}
             style={styles.hudButton}
           >
@@ -213,48 +287,6 @@ const GameBoard = ({
         </Text>
       ) : null}
 
-      {(() => {
-        const allPlayers = [...(currentRoom?.game_state?.players || [])].sort(
-          (a, b) => a.seat_number - b.seat_number
-        );
-        const myIdx = allPlayers.findIndex(p => p.user_id === userId);
-        const orderedOpponents =
-          myIdx !== -1
-            ? [...allPlayers.slice(myIdx + 1), ...allPlayers.slice(0, myIdx)]
-            : allPlayers.filter(p => p.user_id !== userId);
-
-        return (
-          <View style={styles.opponentsGrid}>
-            {orderedOpponents.map((opp) => {
-              const oppBid = currentRoom?.game_state?.bids?.[opp.user_id];
-              const oppWon = currentRoom?.game_state?.tricksWon?.[opp.user_id] ?? 0;
-              const isOppTurn = String(currentRoom?.game_state?.activeSeat) === String(opp.seat_number);
-              const oppCardCount = currentRoom?.game_state?.hands?.[opp.user_id]?.length || 0;
-
-              return (
-                <View
-                  key={opp.user_id}
-                  style={[
-                    styles.opponentPod,
-                    isOppTurn && styles.opponentPodActive,
-                  ]}
-                >
-                  <Text numberOfLines={1} style={styles.opponentPodName}>
-                    {opp.seat_number}. {opp.nickname || t('app.player')}
-                  </Text>
-                  <Text style={styles.opponentPodCards}>
-                    🂠 {oppCardCount}
-                  </Text>
-                  <Text style={styles.opponentPodStats}>
-                    {t('game.opp.stats', { bid: oppBid !== undefined ? oppBid : '—', won: oppWon })}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        );
-      })()}
-
       <View style={styles.tableRail}>
         <View style={styles.feltSurfaceContainer}>
           {Platform.OS === 'web' && (
@@ -283,6 +315,25 @@ const GameBoard = ({
               )}
             </View>
 
+            <View style={styles.seatRing} pointerEvents="box-none">
+              {opponentSlotKeys.map((slot) => (
+                <React.Fragment key={slot}>
+                  {renderRingPod(opponentBySlot[slot], slot)}
+                </React.Fragment>
+              ))}
+              {renderRingPod(boardPlayers.find((p) => Number(p.seat_number) === Number(mySeat)), 'S')}
+            </View>
+
+            {pause ? (
+              <View style={styles.feltPauseNotice} pointerEvents="none">
+                <Text style={styles.feltPauseText}>
+                  {isSeatPaused(gs, gs.activeSeat)
+                    ? t('pause.waiting', { name: pause.byName })
+                    : t('pause.notice', { name: pause.byName })}
+                </Text>
+              </View>
+            ) : null}
+
             {currentRoom?.game_state?.phase === 'bidding' ? (
               <View style={styles.feltCenterConsole}>
                 <Text style={styles.centerConsoleTitle}>
@@ -306,7 +357,8 @@ const GameBoard = ({
                   })}
                 </View>
 
-                {currentRoom?.game_state?.activeSeat === getPlayerSeat(currentRoom?.game_state, userId) && (() => {
+                {currentRoom?.game_state?.activeSeat === getPlayerSeat(currentRoom?.game_state, userId)
+                  && !isSeatPaused(gs, getPlayerSeat(currentRoom?.game_state, userId)) && (() => {
                   const cardsDealt = currentRoom?.game_state?.cardsDealt || 1;
                   const committedBids = Object.values(currentRoom?.game_state?.bids || {});
                   const isFinal = isFinalBidder(currentRoom?.game_state?.players?.length || 0, committedBids.length);
@@ -331,7 +383,8 @@ const GameBoard = ({
             ) : (currentRoom?.game_state?.phase === 'trick' || trickHold) ? (
               (() => {
                 const mySeat = getPlayerSeat(currentRoom?.game_state, userId);
-                const isMyTurn = String(currentRoom?.game_state?.activeSeat) === String(mySeat);
+                const isMyTurn = String(currentRoom?.game_state?.activeSeat) === String(mySeat)
+                  && !isSeatPaused(gs, mySeat);
                 const activeTrick = currentRoom?.game_state?.trick || [];
                 const lastTrick = currentRoom?.game_state?.lastTrickResult;
                 const isShowingLastTrick = activeTrick.length === 0 && lastTrick?.cards?.length > 0 && trickHold;
@@ -377,38 +430,6 @@ const GameBoard = ({
                       </Text>
                     </View>
                     <Text style={styles.centerConsoleTitle}>{statusTitle}</Text>
-
-                    <View style={styles.trickCardsRow}>
-                      {displayCards.length === 0 ? (
-                        <View style={styles.emptyTrickState}>
-                          <Text style={styles.emptyTrickText}>
-                            {t('game.trick.cleared', { name: getPlayerName(currentRoom?.game_state?.activeSeat) })}
-                          </Text>
-                        </View>
-                      ) : (
-                        displayCards.map((play, idx) => {
-                          const suitColor = getSuitColor(play.card.suit);
-                          const suitSymbol = getSuitSymbol(play.card.suit);
-                          const seatPlayer = currentRoom?.game_state?.players?.find(p => p.user_id === play.user_id);
-
-                          return (
-                            <View key={`${play.user_id}-${idx}`} style={styles.trickCardWrapper}>
-                              <View style={styles.trickCard}>
-                                <Text style={[styles.trickCardRank, { color: suitColor }]}>
-                                  {play.card.rank}
-                                </Text>
-                                <Text style={[styles.trickCardSuit, { color: suitColor }]}>
-                                  {suitSymbol}
-                                </Text>
-                              </View>
-                              <Text style={styles.trickCardPlayer} numberOfLines={1}>
-                                {seatPlayer?.nickname || t('app.seat', { seat: seatPlayer?.seat_number || '?' })}
-                              </Text>
-                            </View>
-                          );
-                        })
-                      )}
-                    </View>
                   </View>
                 );
               })()
@@ -616,6 +637,7 @@ const GameBoard = ({
             const isTrickPhase = currentRoom?.game_state?.phase === 'trick';
             const isMyTurn = isTrickPhase &&
                              String(currentRoom?.game_state?.activeSeat) === String(mySeat) &&
+                             !isSeatPaused(currentRoom?.game_state, mySeat) &&
                              !trickHold;
             const activeTrick = currentRoom?.game_state?.trick || [];
             const leadCard = activeTrick.length > 0 ? activeTrick[0].card : null;
@@ -884,9 +906,80 @@ const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderRadius: 22,
     padding: 14,
-    minHeight: 240,
+    minHeight: 380,
     position: 'relative',
   },
+  seatRing: {
+    position: 'absolute',
+    top: 74,
+    left: 8,
+    right: 8,
+    bottom: 8,
+    zIndex: 10,
+  },
+  ringSlot: {
+    position: 'absolute',
+    alignItems: 'center',
+    maxWidth: 86,
+  },
+  ringSlotCompact: { maxWidth: 64 },
+  ringPod: {
+    backgroundColor: '#0f172a',
+    borderRadius: 7,
+    borderWidth: 1,
+    borderColor: '#334155',
+    paddingHorizontal: 5,
+    paddingVertical: 3,
+    alignItems: 'center',
+    minWidth: 54,
+    maxWidth: 86,
+    zIndex: 12,
+  },
+  ringPodActive: { borderColor: '#38bdf8', backgroundColor: '#132238' },
+  ringPodPaused: { borderColor: '#f59e0b', backgroundColor: '#3b2a12' },
+  ringPodName: { color: '#ffffff', fontSize: 9, fontWeight: '700', maxWidth: 80 },
+  ringPodMeta: { color: '#9ca3af', fontSize: 8, fontWeight: '600', marginTop: 1 },
+  ringPodPause: { position: 'absolute', top: -6, right: -5, fontSize: 11 },
+  ringCard: {
+    width: 48,
+    height: 68,
+    backgroundColor: '#ffffff',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    padding: 3,
+    marginTop: 3,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    zIndex: 14,
+  },
+  ringCardCompact: { width: 30, height: 46, padding: 2, marginTop: 2 },
+  ringCardRank: { fontSize: 13, lineHeight: 14, fontWeight: '800' },
+  ringCardRankCompact: { fontSize: 10, lineHeight: 11 },
+  ringCardSuit: { fontSize: 21, lineHeight: 23 },
+  ringCardSuitCompact: { fontSize: 15, lineHeight: 16 },
+  ringCardPlaceholder: { width: 48, height: 68, marginTop: 3 },
+  feltPauseNotice: {
+    position: 'absolute',
+    top: '44%',
+    left: 16,
+    right: 16,
+    zIndex: 30,
+    alignItems: 'center',
+  },
+  feltPauseText: {
+    color: '#fef3c7',
+    backgroundColor: 'rgba(120,53,15,0.94)',
+    borderWidth: 1,
+    borderColor: '#f59e0b',
+    borderRadius: 8,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    fontSize: 10,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  pauseHudButton: { borderColor: '#f59e0b' },
   trumpCardContainer: {
     position: 'absolute',
     top: 8,
@@ -949,9 +1042,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
   },
   feltCenterConsole: {
-    width: '100%',
+    width: '68%',
+    alignSelf: 'center',
     alignItems: 'center',
     paddingTop: 8,
+    zIndex: 20,
   },
   centerConsoleTitle: {
     color: '#ffffff',
