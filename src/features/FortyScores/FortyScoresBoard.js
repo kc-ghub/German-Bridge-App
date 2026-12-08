@@ -23,6 +23,7 @@ import {
   scoreHand,
   startNextHand,
   dealNextCard,
+  revealNextKittyCard,
 } from '../../core/engines/fortyScoresEngine.js';
 import { soundManager } from '../../services/soundManager';
 import { getPause, isSeatPaused } from '../../core/gamePause.js';
@@ -35,6 +36,7 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 export default function FortyScoresBoard({
   currentRoom,
   userId,
+  players: playersProp,
   loading,
   canSaveGame,
   isSoundMuted,
@@ -65,16 +67,13 @@ export default function FortyScoresBoard({
   const [dealNonce, setDealNonce] = useState(0);
   const [heldTrick, setHeldTrick] = useState(null);
   const [faultPreview, setFaultPreview] = useState(null);
-  const [kittyRevealCount, setKittyRevealCount] = useState(0);
-  const [showKittyReveal, setShowKittyReveal] = useState(false);
-  const kittyRevealKeyRef = useRef(null);
   const [now, setNow] = useState(Date.now());
   const [stallNow, setStallNow] = useState(Date.now());
 
   const gs = currentRoom?.game_state || {};
   const pause = getPause(gs);
   const phase = gs.phase;
-  const players = gs.players || [];
+  const players = (gs.players && gs.players.length ? gs.players : (playersProp || []));
   const myPlayer = players.find((p) => p.user_id === userId);
   const mySeat = myPlayer?.seat_number ?? null;
   const isMySeatPaused = mySeat != null && isSeatPaused(gs, mySeat);
@@ -97,6 +96,9 @@ export default function FortyScoresBoard({
       || (phase === PHASES.TRUMP_FLIP && gs.flipDeadlineAt
         && stallNow - gs.flipDeadlineAt > 3000)
     )
+  );
+  const canDriveKittyReveal = isHost || (
+    mySeat != null && mySeat === dealSeats[0]
   );
   const myHand = sortHand(gs.hands?.[mySeat] || [], gs.trumpSuit, gs.handLevel);
   const played = gs.playedCards || [];
@@ -160,15 +162,21 @@ export default function FortyScoresBoard({
     && pointsOfCards(myHand) === 0;
   const iAmPartnerOfCaller = pendingCaller != null && mySeat === partnerSeat(pendingCaller);
   const isMyTurn = phase === PHASES.PLAYING && mySeat != null && mySeat === nextToAct && !isMySeatPaused;
+  const scoreControllerSeat = gs.lastTrick?.winnerSeat ?? gs.trickLeaderSeat ?? null;
+  const canScoreHand = scoreControllerSeat == null || Number(mySeat) === Number(scoreControllerSeat);
   const buriedCount = phase === PHASES.BURYING && isBanker ? selected.length : 0;
   const buriedCards = gs.buriedCards || [];
   const buriedCardsCount = buriedCards.length;
-  const canViewBuried = buriedCardsCount > 0 && (
-    isBanker
+  const canViewBuried = (isBanker && (
+    phase === PHASES.PLAYING
     || phase === PHASES.SCORING
     || phase === PHASES.HAND_COMPLETE
     || phase === PHASES.MATCH_OVER
-  );
+  )) || (buriedCardsCount > 0 && (
+    phase === PHASES.SCORING
+    || phase === PHASES.HAND_COMPLETE
+    || phase === PHASES.MATCH_OVER
+  ));
 
   const flipSecondsLeft = pause?.flipRemainingMs != null
     ? Math.max(0, Math.ceil(pause.flipRemainingMs / 1000))
@@ -399,39 +407,14 @@ export default function FortyScoresBoard({
     return undefined;
   }, [gs.lastTrick]);
 
-  // Reveal the kitty sequentially only up to the deciding card.
+  // Host/fallback-driven, deterministic kitty reveal.
   useEffect(() => {
-    const reveal = gs.kittyReveal;
-    if (!reveal?.cards?.length) {
-      kittyRevealKeyRef.current = null;
-      setShowKittyReveal(false);
-      return undefined;
-    }
-
-    const key = `${gs.handNumber}:${reveal.startedAt}`;
-    if (kittyRevealKeyRef.current === key) return undefined;
-    kittyRevealKeyRef.current = key;
-    setKittyRevealCount(1);
-    setShowKittyReveal(true);
-
-    let count = 1;
-    let hideTimer = null;
-    const timer = setInterval(() => {
-      count += 1;
-      if (count >= reveal.cards.length) {
-        setKittyRevealCount(reveal.cards.length);
-        clearInterval(timer);
-        hideTimer = setTimeout(() => setShowKittyReveal(false), 1400);
-      } else {
-        setKittyRevealCount(count);
-      }
-    }, 650);
-
-    return () => {
-      clearInterval(timer);
-      if (hideTimer) clearTimeout(hideTimer);
-    };
-  }, [gs.kittyReveal, gs.handNumber]);
+    if (phase !== PHASES.KITTY_REVEAL || !canDriveKittyReveal || pause) return undefined;
+    const timer = setTimeout(() => {
+      commit((s) => revealNextKittyCard(s), { background: true });
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [phase, gs.kittyRevealIndex, canDriveKittyReveal, pause]);
 
   // Keep the final trick on the felt briefly before the scoring controls appear.
   useEffect(() => {
@@ -654,6 +637,7 @@ export default function FortyScoresBoard({
           : ''}`;
       }
       if (phase === PHASES.BURYING) return `${t('board.phase.burying')}\n${buriedCount}/6`;
+      if (phase === PHASES.KITTY_REVEAL) return t('board.phase.kittyReveal');
       if (phase === PHASES.REVOLUTION) return t('board.phase.revolution');
       if (phase === PHASES.SCORING) return t('board.phase.scoring');
       if (phase === PHASES.HAND_COMPLETE) return t('board.phase.complete');
@@ -723,6 +707,15 @@ export default function FortyScoresBoard({
               <Text style={styles.secondaryText}>{t('board.noFlip')}</Text>
             </TouchableOpacity>
           </View>
+        </View>
+      );
+    }
+
+    if (phase === PHASES.KITTY_REVEAL) {
+      return (
+        <View>
+          <Text style={styles.centerTitle}>{t('board.phase.kittyReveal')}</Text>
+          <Text style={styles.centerHint}>{t('board.kittyRevealHint')}</Text>
         </View>
       );
     }
@@ -822,11 +815,13 @@ export default function FortyScoresBoard({
             </View>
           </View>
 
-          {selectedCards.length > 0 ? (
-            <Text style={[styles.selectionPill, !selectionInfo.valid && styles.selectionInvalid]}>
-              {selectionInfo.label}
-            </Text>
-          ) : null}
+          <View style={styles.selectionSlot}>
+            {selectedCards.length > 0 ? (
+              <Text style={[styles.selectionPill, !selectionInfo.valid && styles.selectionInvalid]}>
+                {selectionInfo.label}
+              </Text>
+            ) : null}
+          </View>
         </View>
       );
     }
@@ -864,11 +859,15 @@ export default function FortyScoresBoard({
           <Text style={styles.centerHint}>
             {t('board.captured')}: {gs.capturedPoints?.[attackerTeam] ?? 0}
           </Text>
-          {(isHost || isBanker) ? (
-            <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => scoreHand(s))}>
+          {canScoreHand ? (
+            <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => scoreHand(s, mySeat))}>
               <Text style={styles.primaryText}>{t('board.scoreHand')}</Text>
             </TouchableOpacity>
-          ) : null}
+          ) : (
+            <Text style={styles.centerHint}>
+              {t('board.waitingScore', { name: playerName(scoreControllerSeat) })}
+            </Text>
+          )}
         </View>
       );
     }
@@ -1154,12 +1153,18 @@ export default function FortyScoresBoard({
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t('board.buriedReveal')}</Text>
-            <View style={styles.trickCards}>
-              {buriedCards.map((card, idx) => renderCard(card, { fan: true, index: idx }))}
-            </View>
-            <Text style={styles.buriedTotal}>
-              {t('board.buriedPointsTotal', { points: pointsOfCards(buriedCards) })}
-            </Text>
+            {buriedCards.length > 0 ? (
+              <>
+                <View style={styles.trickCards}>
+                  {buriedCards.map((card, idx) => renderCard(card, { fan: true, index: idx }))}
+                </View>
+                <Text style={styles.buriedTotal}>
+                  {t('board.buriedPointsTotal', { points: pointsOfCards(buriedCards) })}
+                </Text>
+              </>
+            ) : (
+              <Text style={styles.centerHint}>{t('board.noBuriedCards')}</Text>
+            )}
             {(phase === PHASES.HAND_COMPLETE || phase === PHASES.MATCH_OVER) ? (
               <Text style={gs.scoreResult?.buriedBonus > 0 ? styles.bonusWon : styles.bonusLost}>
                 {gs.scoreResult?.buriedBonus > 0
@@ -1174,13 +1179,18 @@ export default function FortyScoresBoard({
         </View>
       </Modal>
 
-      <Modal visible={showKittyReveal} transparent animationType="fade" onRequestClose={() => setShowKittyReveal(false)}>
+      <Modal
+        visible={phase === PHASES.KITTY_REVEAL && !gs.kittyRevealDone}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {}}
+      >
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>{t('board.kittyRevealTitle')}</Text>
             <Text style={styles.centerHint}>{t('board.kittyRevealHint')}</Text>
             <View style={styles.kittyRevealRow}>
-              {(gs.kittyReveal?.cards || []).slice(0, kittyRevealCount).map((card, idx) => (
+              {(gs.kittyReveal?.cards || []).slice(0, (gs.kittyRevealIndex || 0) + 1).map((card, idx) => (
                 <View
                   key={card.id}
                   style={[
@@ -1474,6 +1484,11 @@ const styles = StyleSheet.create({
   selectionPill: {
     alignSelf: 'center', marginTop: 6, color: '#38bdf8',
     fontSize: 11, fontWeight: '800', textAlign: 'center',
+  },
+  selectionSlot: {
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   selectionInvalid: { color: '#f87171' },
   trickRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 },

@@ -24,6 +24,7 @@ import {
   dealNextCard,
   flipTrump,
   resolveNoFlip,
+  revealNextKittyCard,
   beginBurying,
   buryKitty,
   callRevolution,
@@ -77,6 +78,14 @@ function throws(fn, code) {
 }
 
 const c = (suit, rank) => makeCard(suit, rank);
+
+const finishKittyReveal = (state) => {
+  let guard = 0;
+  while (state.phase === PHASES.KITTY_REVEAL && guard < 20) {
+    revealNextKittyCard(state);
+    guard += 1;
+  }
+};
 
 // Drives the timed DEALING phase to completion (48 cards, anti-clockwise).
 function dealAll(state) {
@@ -359,6 +368,8 @@ test('open banker kitty fallback: dealer becomes banker, inverted trump', () => 
   eq(state.handLevel, '2');
   eq(state.trumpSuit, 'D', 'first kitty level card wins');
   eq(state.isKittyInvertedBanker, true);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  finishKittyReveal(state);
   eq(state.phase, PHASES.REVOLUTION);
 });
 
@@ -967,6 +978,126 @@ test('a single-card hand ends in SCORING after the fourth play', () => {
 
   eq(state.phase, PHASES.SCORING);
   eq(state.lastTrick.winnerSeat, 4, 'highest led-suit card wins');
+});
+
+// ── 15. Deterministic kitty reveal, flip window, kitty trumps, score controller ──
+test('kitty reveal advances deterministically and completes', () => {
+  const state = createHandState({
+    isOpenBanker: false,
+    bankerSeat: 1,
+    teams: {
+      A: { level: '7', hasWonLevel2AsBanker: true },
+      B: { level: '5', hasWonLevel2AsBanker: true },
+    },
+    kitty: [c('D', '4'), c('H', '7'), c('S', 'A'), c('C', '9'), c('S', '3'), c('H', '6')],
+  });
+
+  resolveNoFlip(state);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  eq(state.kittyRevealIndex, 0);
+  eq(state.kittyRevealDone, false);
+  eq(state.kittyReveal.cards.length, 2, 'prefix through H7');
+
+  revealNextKittyCard(state);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  eq(state.kittyRevealIndex, 1);
+  eq(state.kittyRevealDone, false);
+
+  revealNextKittyCard(state);
+  eq(state.phase !== PHASES.KITTY_REVEAL, true);
+  eq(state.kittyRevealDone, true);
+});
+
+test('kitty reveal is held while paused', () => {
+  const state = createHandState({
+    isOpenBanker: false,
+    bankerSeat: 1,
+    teams: { A: { level: '7' }, B: { level: '5' } },
+    kitty: [c('H', '7'), c('S', 'A'), c('C', '9')],
+    pause: { active: true, bySeat: 1, byName: 'A', message: '' },
+  });
+  resolveNoFlip(state);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  const before = state.kittyRevealIndex;
+  revealNextKittyCard(state);
+  eq(state.kittyRevealIndex, before);
+});
+
+test('dealing the final card enters TRUMP_FLIP with a 10s window', () => {
+  const state = startHand(createMatch(), { dealerSeat: 1, isOpenBanker: true });
+  while (state.dealtCount < 48) dealNextCard(state);
+  eq(state.phase, PHASES.TRUMP_FLIP);
+  assert(state.flipDeadlineAt > Date.now(), 'flip deadline is in the future');
+});
+
+test('kitty trump ranking: exact level-suit high, banker level low, attacker level normal', () => {
+  const state = createHandState({
+    isOpenBanker: false,
+    bankerSeat: 1,
+    trumpSuit: 'S',
+    handLevel: '7',
+    trumpMethod: 'kitty',
+    teams: { A: { level: '7' }, B: { level: '7' } },
+  });
+
+  const exactBanker = cardPower(c('S', '7'), state, TRUMP, 1);
+  const exactAttacker = cardPower(c('S', '7'), state, TRUMP, 2);
+  const bankerOff = cardPower(c('H', '7'), state, TRUMP, 1);
+  const attackerOff = cardPower(c('H', '7'), state, TRUMP, 2);
+  const trumpAce = cardPower(c('S', 'A'), state, TRUMP, 1);
+  const trumpTwo = cardPower(c('S', '2'), state, TRUMP, 1);
+  const smallJoker = cardPower(c('JOKER', 'JOKER_SMALL'), state, TRUMP, 1);
+
+  eq(exactBanker, 980);
+  eq(exactAttacker, 980);
+  eq(bankerOff, 890);
+  eq(attackerOff, 970);
+  assert(trumpAce > bankerOff, 'banker off-suit level is below trump 2');
+  assert(trumpTwo > bankerOff, 'banker off-suit level is below trump 2');
+  assert(attackerOff > trumpAce, 'attacker off-suit level stays above trump A');
+  assert(exactBanker > attackerOff, 'exact level suit beats off-suit attacker level');
+  assert(smallJoker > exactBanker, 'jokers stay above level cards');
+  eq(cardPower(c('S', '7'), { ...state, isKittyInvertedBanker: true }, TRUMP, 1), 980);
+  eq(cardPower(c('H', '7'), { ...state, isKittyInvertedBanker: true }, TRUMP, 1), 890);
+});
+
+test('kitty trump ties keep the first played exact level card', () => {
+  const state = createHandState({
+    phase: PHASES.PLAYING,
+    activeSeat: 1,
+    trickLeaderSeat: 1,
+    isOpenBanker: false,
+    bankerSeat: 1,
+    trumpSuit: 'S',
+    handLevel: '7',
+    trumpMethod: 'kitty',
+    teams: { A: { level: '7' }, B: { level: '7' } },
+    hands: {
+      1: [{ ...c('S', '7'), id: 's7-1' }],
+      2: [{ ...c('S', '7'), id: 's7-2' }],
+      3: [{ ...c('S', '7'), id: 's7-3' }],
+      4: [{ ...c('S', '7'), id: 's7-4' }],
+    },
+  });
+
+  playCards(state, 1, ['s7-1']);
+  playCards(state, nextSeat(1), ['s7-' + nextSeat(1)]);
+  const third = nextSeat(nextSeat(1));
+  playCards(state, third, ['s7-' + third]);
+  const fourth = nextSeat(third);
+  playCards(state, fourth, ['s7-' + fourth]);
+
+  eq(state.phase, PHASES.SCORING);
+  eq(state.lastTrick.winnerSeat, 1, 'first exact level card wins the tie');
+});
+
+test('scoreHand rejects non-final-trick winners when seat is supplied', () => {
+  const state = scoringState({ capturedB: 35, winnerTeam: 'B' });
+  throws(() => scoreHand(state, 2), 'NOT_SCORE_CONTROLLER');
+
+  const allowed = scoringState({ capturedB: 35, winnerTeam: 'B' });
+  const result = scoreHand(allowed, 3);
+  eq(result.totalPoints, 40);
 });
 
 // ── summary ──────────────────────────────────────────────────────────────────

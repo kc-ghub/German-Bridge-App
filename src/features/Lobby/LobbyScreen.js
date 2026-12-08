@@ -166,7 +166,11 @@ export default function LobbyScreen({
   return (
     <>
       {currentRoom?.status !== 'playing' ? (
-        <View style={styles.languageBar}>
+        <View style={styles.lobbyHeader}>
+          <View style={styles.lobbyHeaderLeft}>
+            <Text style={styles.lobbyHeaderTitle}>{t('app.title')} 🃏</Text>
+            <Text style={styles.lobbyHeaderSubtitle}>{t('app.subtitle')}</Text>
+          </View>
           <LanguageSwitcher />
         </View>
       ) : null}
@@ -443,13 +447,24 @@ export default function LobbyScreen({
           <Text style={styles.cardTitle}>{t('lobby.guest.title')}</Text>
 
           <Text style={styles.label}>{t('lobby.guest.nickname')}</Text>
-          <TextInput
-            style={styles.input}
-            placeholder={t('lobby.guest.nicknamePlaceholder')}
-            placeholderTextColor="#6b7280"
-            value={nickname}
-            onChangeText={setNickname}
-          />
+          {isAnonymous ? (
+            <TextInput
+              style={styles.input}
+              placeholder={t('lobby.guest.nicknamePlaceholder')}
+              placeholderTextColor="#6b7280"
+              value={nickname}
+              onChangeText={setNickname}
+            />
+          ) : (
+            <>
+              <View style={styles.readonlyField}>
+                <Text style={styles.readonlyValue} numberOfLines={1}>
+                  {nickname.trim() || authenticatedEmail || t('app.signedIn')}
+                </Text>
+              </View>
+              <Text style={styles.accountHint}>{t('lobby.guest.nicknameManaged')}</Text>
+            </>
+          )}
 
           <Text style={styles.label}>{t('lobby.guest.code')}</Text>
           <TextInput
@@ -487,44 +502,50 @@ export default function LobbyScreen({
       {currentRoom && currentRoom.status === 'lobby' && (
         <View style={styles.cardWide}>
           {renderStatusBanner()}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.lobbyTitle}>{t('lobby.deskPrefix')}<Text style={{ color: '#60a5fa' }}>{currentRoom.id}</Text></Text>
-              <Text style={styles.subTitleText}>{t('lobby.modeSeats', {
-                  mode: t(`modes.${currentRoom.round_mode || 'mountain'}`),
-                  players: players.length,
-                  max: currentRoom.max_players,
-                })}</Text>
-              <Text style={styles.gameNameText}>
-                {t(`games.${currentRoom.game_type || 'german_bridge'}`)}
+          <View style={styles.waitingHeader}>
+            <Text style={styles.waitingTitle} numberOfLines={1}>
+              {t('lobby.deskPrefix')}
+              <Text style={{ color: '#60a5fa' }}>{currentRoom.id}</Text>
+            </Text>
+            <TouchableOpacity style={styles.waitingGuide} onPress={onOpenGuide}>
+              <Text style={styles.waitingGuideText}>{t('app.gameGuide')}</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.metaRow}>
+            {currentRoom.host_id === userId ? (
+              <Text style={styles.metaPill}>
+                🔑 {t('lobby.meta.passcode', { passcode: currentRoom.passcode || '—' })}
               </Text>
-              {isFortyScores ? (
-                <Text style={styles.teamLineText}>
-                  {t('lobby.teamsA')}  •  {t('lobby.teamsB')}
-                </Text>
-              ) : null}
-              {isFortyScores ? (
-                <Text style={styles.teamModeText}>
+            ) : null}
+            <Text style={styles.metaPill}>
+              {t(`games.${currentRoom.game_type || 'german_bridge'}`)}
+            </Text>
+            <Text style={styles.metaPill}>
+              🪑 {t('lobby.meta.seats', { players: players.length, max: currentRoom.max_players })}
+            </Text>
+            <Text style={[styles.metaPill, allMembers ? styles.metaPillGood : styles.metaPillWarn]}>
+              {allMembers
+                ? t('lobby.saveBadgeReady')
+                : t('lobby.saveBadgePending', { members: memberCount, players: players.length })}
+            </Text>
+          </View>
+
+          <View style={styles.metaRow}>
+            {!isFortyScores ? (
+              <Text style={styles.metaPill}>
+                ⛰️ {t('lobby.meta.mode', { mode: t(`modes.${currentRoom.round_mode || 'mountain'}`) })}
+              </Text>
+            ) : (
+              <>
+                <Text style={styles.metaPill}>
                   {t('lobby.teamModeLabel', {
                     mode: t(activeTeamMode === 'random' ? 'lobby.host.teamRandom' : 'lobby.host.teamAssigned'),
                   })}
                 </Text>
-              ) : null}
-              <Text style={[styles.saveStatusLine, allMembers ? styles.saveStatusReady : styles.saveStatusPending]}>
-                {allMembers
-                  ? t('lobby.saveReady')
-                  : t('lobby.savePending', { members: memberCount, players: players.length })}
-              </Text>
-              {currentRoom.host_id === userId ? (
-                <Text style={styles.passcodeText}>{t('lobby.tablePasscode', { passcode: currentRoom.passcode || '—' })}</Text>
-              ) : null}
-            </View>
-            <TouchableOpacity
-              onPress={onOpenGuide}
-              style={{ backgroundColor: '#0f172a', paddingVertical: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#334155', flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 10 }}
-            >
-              <Text style={{ color: '#e2e8f0', fontSize: 12, fontWeight: '700' }}>{t('app.gameGuide')}</Text>
-            </TouchableOpacity>
+                <Text style={styles.metaPill}>{t('lobby.meta.teams')}</Text>
+              </>
+            )}
           </View>
 
           {resumedSavedGame ? (
@@ -1030,6 +1051,18 @@ const styles = StyleSheet.create({
     fontSize: 16,
     marginBottom: 12
   },
+  readonlyField: {
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    marginBottom: 4,
+    opacity: 0.85,
+  },
+  readonlyValue: { color: '#cbd5e1', fontSize: 14, fontWeight: '700' },
+  accountHint: { color: '#64748b', fontSize: 10.5, marginTop: 2, marginBottom: 10 },
   button: {
     backgroundColor: '#2563eb',
     paddingVertical: 14,
@@ -1077,6 +1110,37 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700'
   },
+  waitingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    gap: 8,
+  },
+  waitingTitle: { color: '#ffffff', fontSize: 15, fontWeight: '800', flex: 1 },
+  waitingGuide: {
+    backgroundColor: '#0f172a',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#334155',
+  },
+  waitingGuideText: { color: '#e2e8f0', fontSize: 12, fontWeight: '700' },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 6 },
+  metaPill: {
+    color: '#cbd5e1',
+    fontSize: 10,
+    fontWeight: '700',
+    backgroundColor: '#0f172a',
+    borderWidth: 1,
+    borderColor: '#334155',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  metaPillGood: { color: '#a7f3d0', borderColor: '#10b981' },
+  metaPillWarn: { color: '#fde68a', borderColor: '#f59e0b' },
   lobbyTitle: {
     fontSize: 24,
     fontWeight: '800',
@@ -1182,14 +1246,19 @@ const styles = StyleSheet.create({
   teamTagText: { color: '#60a5fa', fontSize: 10, fontWeight: '700' },
   swapRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 6 },
   swapText: { color: '#38bdf8', fontSize: 11, fontWeight: '800' },
-  languageBar: {
+  lobbyHeader: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     width: '100%',
-    maxWidth: 400,
+    maxWidth: 600,
     alignSelf: 'center',
     marginBottom: 10,
+    gap: 10,
   },
+  lobbyHeaderLeft: { flex: 1, minWidth: 0 },
+  lobbyHeaderTitle: { color: '#ffffff', fontSize: 20, fontWeight: '800' },
+  lobbyHeaderSubtitle: { color: '#9ca3af', fontSize: 10.5, marginTop: 1 },
   savedModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.7)',

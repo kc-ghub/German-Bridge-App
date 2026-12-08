@@ -17,6 +17,7 @@ export const PHASES = {
   DEALING_READY: 'DEALING_READY',
   DEALING: 'DEALING',
   TRUMP_FLIP: 'TRUMP_FLIP',
+  KITTY_REVEAL: 'KITTY_REVEAL',
   REVOLUTION: 'REVOLUTION',
   BURYING: 'BURYING',
   PLAYING: 'PLAYING',
@@ -264,6 +265,11 @@ export function cardPower(card, state, ledSuit, seat) {
   if (card.rank === JOKER_BIG) return 1000;
   if (card.rank === JOKER_SMALL) return 990;
 
+  if (state.trumpMethod === 'kitty' && state.handLevel && card.rank === state.handLevel) {
+    if (card.suit === state.trumpSuit) return 980;
+    return teamOfSeat(seat) === state.bankerTeam ? 890 : 970;
+  }
+
   if (state.isKittyInvertedBanker) {
     const isAttacker = teamOfSeat(seat) !== state.bankerTeam;
     const sameLevel = state.bankerLevel === state.attackerLevel;
@@ -345,6 +351,9 @@ export function createMatch(options = {}) {
     scoreResult: null,
     handResults: [],
     kittyReveal: null,
+    kittyRevealIndex: 0,
+    kittyRevealDone: false,
+    trumpMethod: null,
     pause: null,
     nextHand: null,
     matchWinner: null,
@@ -438,6 +447,9 @@ export function startHand(state, options = {}) {
   state.trickHistory = [];
   state.capturedPoints = { A: 0, B: 0 };
   state.kittyReveal = null;
+  state.kittyRevealIndex = 0;
+  state.kittyRevealDone = false;
+  state.trumpMethod = null;
   state.revolution = { usedSeats: [], pendingCallerSeat: null };
   state.lastFault = null;
   state.scoreResult = null;
@@ -513,6 +525,7 @@ export function flipTrump(state, seat, cardId) {
 
   card.revealed = true;
   state.trumpSuit = card.suit;
+  state.trumpMethod = 'flip';
   state.flippedBySeat = seat;
   state.flipDeadlineAt = null;
 
@@ -601,6 +614,7 @@ export function resolveNoFlip(state) {
 
   state.bankerLevel = state.handLevel;
   state.attackerLevel = state.teams[otherTeam(state.bankerTeam)].level;
+  state.trumpMethod = 'kitty';
   const kittyTrump = findKittyTrumpSuit(state, state.handLevel);
   state.trumpSuit = kittyTrump.suit;
   state.kittyReveal = kittyTrump.decidingIndex >= 0
@@ -611,9 +625,35 @@ export function resolveNoFlip(state) {
         startedAt: Date.now(),
       }
     : null;
+  state.kittyRevealIndex = 0;
+  state.kittyRevealDone = !state.kittyReveal;
   state.flipDeadlineAt = null;
-  state.phase = PHASES.REVOLUTION;
-  autoSkipRevolution(state);
+  state.phase = state.kittyReveal ? PHASES.KITTY_REVEAL : PHASES.REVOLUTION;
+  if (!state.kittyReveal) autoSkipRevolution(state);
+  state.version += 1;
+  return state;
+}
+
+export function revealNextKittyCard(state) {
+  ensurePhase(state, PHASES.KITTY_REVEAL);
+  if (state.pause?.active) return state;
+
+  const reveal = state.kittyReveal;
+  if (!reveal?.cards?.length) {
+    state.kittyRevealDone = true;
+    state.phase = PHASES.REVOLUTION;
+    autoSkipRevolution(state);
+    state.version += 1;
+    return state;
+  }
+
+  if (state.kittyRevealIndex < reveal.cards.length - 1) {
+    state.kittyRevealIndex += 1;
+  } else {
+    state.kittyRevealDone = true;
+    state.phase = PHASES.REVOLUTION;
+    autoSkipRevolution(state);
+  }
   state.version += 1;
   return state;
 }
@@ -975,9 +1015,16 @@ export function computeScoreBand(points, wonLastTrick) {
     : { bankerStays: true, delta: 5 };
 }
 
-export function scoreHand(state) {
+export function scoreHand(state, seat = null) {
   ensurePhase(state, PHASES.SCORING);
   if (!state.lastTrick) throw fail('NO_LAST_TRICK', 'cannot score without a completed trick');
+
+  if (seat != null) {
+    const controllerSeat = state.lastTrick?.winnerSeat ?? state.trickLeaderSeat ?? null;
+    if (controllerSeat != null && Number(seat) !== Number(controllerSeat)) {
+      throw fail('NOT_SCORE_CONTROLLER', String(seat));
+    }
+  }
 
   const bankerTeam = state.bankerTeam;
   const attackerTeam = otherTeam(bankerTeam);

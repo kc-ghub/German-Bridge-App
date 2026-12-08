@@ -1838,13 +1838,6 @@ function AppContent() {
   return (
     <ErrorBoundary>
     <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-      {!(currentRoom && currentRoom.status === 'playing') ? (
-        <>
-          <Text style={styles.title}>{t('app.title')} 🃏</Text>
-          <Text style={styles.subtitle}>{t('app.subtitle')}</Text>
-        </>
-      ) : null}
-
       {statusBanner ? (
         <Text style={[
           styles.errorText, 
@@ -1936,6 +1929,7 @@ function AppContent() {
           <FortyScoresBoard
             currentRoom={currentRoom}
             userId={userId}
+            players={players}
             loading={loading}
             canSaveGame={canSaveGame}
             isSoundMuted={isSoundMuted}
