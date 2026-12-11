@@ -12,9 +12,9 @@ export default function HowToPlayModal({ visible, onClose }) {
       <View style={styles.modalOverlay}>
         <View style={styles.rulesModalContent}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <Text style={{ fontSize: 18, fontWeight: '800', color: '#ffffff' }}>📖 How to Play</Text>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: '#0f172a' }}>📖 How to Play</Text>
             <TouchableOpacity onPress={onClose} style={{ padding: 6 }}>
-              <Text style={{ color: '#9ca3af', fontSize: 20, fontWeight: '700' }}>✕</Text>
+              <Text style={{ color: '#475569', fontSize: 20, fontWeight: '700' }}>✕</Text>
             </TouchableOpacity>
           </View>
 
@@ -61,10 +61,10 @@ export default function HowToPlayModal({ visible, onClose }) {
           </ScrollView>
 
           <TouchableOpacity 
-            style={[styles.button, { marginTop: 14, backgroundColor: '#334155', paddingVertical: 10 }]} 
+            style={[styles.button, { marginTop: 14, backgroundColor: '#f0f9ff', borderWidth: 1.5, borderColor: '#0284c7', paddingVertical: 10 }]} 
             onPress={onClose}
           >
-            <Text style={styles.btnText}>Close Rules</Text>
+            <Text style={[styles.btnText, { color: '#0369a1' }]}>Close Rules</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -75,20 +75,20 @@ export default function HowToPlayModal({ visible, onClose }) {
 const styles = StyleSheet.create({
   modalOverlay: { 
     flex: 1, 
-    backgroundColor: 'rgba(0,0,0,0.75)', 
+    backgroundColor: 'rgba(15,23,42,0.55)', 
     justifyContent: 'center', 
     alignItems: 'center', 
     padding: 16 
   },
   rulesModalContent: { 
-    backgroundColor: '#1e293b', 
-    borderRadius: 12, 
+    backgroundColor: '#ffffff', 
+    borderRadius: 18, 
     padding: 16, 
     width: '100%', 
     maxWidth: 440, 
     maxHeight: '82%', 
-    borderWidth: 1, 
-    borderColor: '#334155' 
+    borderWidth: 2, 
+    borderColor: '#38bdf8' 
   },
   section: {
     marginBottom: 16
@@ -96,12 +96,12 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#ffffff',
+    color: '#0f172a',
     marginBottom: 6
   },
   sectionText: {
     fontSize: 14,
-    color: '#cbd5e1',
+    color: '#334155',
     lineHeight: 20
   },
   button: {

@@ -39,21 +39,21 @@ export default function GameGuideModal({ visible, onClose }) {
 
 const styles = StyleSheet.create({
   overlay: {
-    flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center',
+    flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center',
     alignItems: 'center', padding: 20,
   },
   card: {
-    backgroundColor: '#1e293b', borderRadius: 14, padding: 18, width: '100%',
-    maxWidth: 420, borderWidth: 1, borderColor: '#374151',
+    backgroundColor: '#ffffff', borderRadius: 18, padding: 18, width: '100%',
+    maxWidth: 420, borderWidth: 2, borderColor: '#38bdf8',
   },
-  title: { color: '#ffffff', fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
+  title: { color: '#0f172a', fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
   scroll: { maxHeight: 360 },
   section: { flexDirection: 'row', gap: 8, marginBottom: 12, alignItems: 'flex-start' },
   sectionIcon: { fontSize: 16 },
-  sectionText: { flex: 1, color: '#cbd5e1', fontSize: 12, lineHeight: 18 },
+  sectionText: { flex: 1, color: '#334155', fontSize: 12, lineHeight: 18 },
   close: {
-    backgroundColor: '#334155', borderRadius: 8, paddingVertical: 10,
+    backgroundColor: '#f0f9ff', borderWidth: 1.5, borderColor: '#0284c7', borderRadius: 10, paddingVertical: 10,
     alignItems: 'center', marginTop: 8,
   },
-  closeText: { color: '#ffffff', fontSize: 13, fontWeight: '800' },
+  closeText: { color: '#0369a1', fontSize: 13, fontWeight: '800' },
 });

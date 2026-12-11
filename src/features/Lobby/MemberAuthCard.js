@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 
 import { useLanguage } from '../../i18n/LanguageContext';
 
@@ -11,16 +11,21 @@ export default function MemberAuthCard({
   loading = false,
   heading,
   subheading,
+  initialMode = 'signin',
   compact = false,
 }) {
   const { t } = useLanguage();
-  const [mode, setMode] = useState('signin');
+  const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [displayNickname, setDisplayNickname] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const emailRef = useRef(null);
+  const passwordRef = useRef(null);
 
   const busy = loading || submitting;
 
@@ -75,13 +80,19 @@ export default function MemberAuthCard({
     }
   };
 
-  const canSubmit = mode === 'verify_pending'
+  const isTabs = mode === 'signin' || mode === 'signup';
+  const showTitle = !isTabs || Boolean(heading);
+  const pwTooShort = mode === 'signup' && password.length > 0 && password.length < 6;
+
+  const canSubmit = mode === 'verify_pending' || mode === 'forgot'
     ? Boolean(email.trim())
-    : Boolean(email.trim()) && (mode === 'forgot' || Boolean(password));
+    : mode === 'signup'
+      ? Boolean(displayNickname.trim()) && Boolean(email.trim()) && password.length >= 6
+      : Boolean(email.trim()) && Boolean(password);
 
   return (
     <View style={[styles.card, compact && styles.cardCompact]}>
-      {(mode === 'signin' || mode === 'signup') ? (
+      {isTabs ? (
         <View style={styles.tabs}>
           <TouchableOpacity
             style={[styles.tab, mode === 'signin' && styles.tabActive]}
@@ -102,7 +113,9 @@ export default function MemberAuthCard({
         </View>
       ) : null}
 
-      <Text style={styles.title}>{heading || t(`auth.title.${mode}`)}</Text>
+      {showTitle ? (
+        <Text style={styles.title}>{heading || t(`auth.title.${mode}`)}</Text>
+      ) : null}
       {subheading && mode === 'signin' ? <Text style={styles.subtitle}>{subheading}</Text> : null}
 
       {mode === 'signup' ? (
@@ -113,8 +126,10 @@ export default function MemberAuthCard({
             value={displayNickname}
             onChangeText={setDisplayNickname}
             placeholder={t('auth.placeholder.nickname')}
-            placeholderTextColor="#6b7280"
+            placeholderTextColor="#94a3b8"
             autoCapitalize="words"
+            returnKeyType="next"
+            onSubmitEditing={() => emailRef.current?.focus()}
             editable={!busy}
           />
         </View>
@@ -122,38 +137,60 @@ export default function MemberAuthCard({
 
       <Text style={styles.label}>{t('auth.label.email')}</Text>
       <TextInput
+        ref={emailRef}
         style={styles.input}
         value={email}
         onChangeText={setEmail}
         placeholder={t('auth.placeholder.email')}
-        placeholderTextColor="#6b7280"
+        placeholderTextColor="#94a3b8"
         keyboardType="email-address"
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="email"
         textContentType="emailAddress"
-        returnKeyType="next"
+        returnKeyType={isTabs ? 'next' : 'done'}
+        onSubmitEditing={() => {
+          if (isTabs) passwordRef.current?.focus();
+          else if (canSubmit && !busy) submit();
+        }}
         editable={!busy}
       />
 
-      {mode === 'signin' || mode === 'signup' ? (
+      {isTabs ? (
         <View>
           <Text style={styles.label}>
             {mode === 'signup' ? t('auth.label.passwordMin') : t('auth.label.password')}
           </Text>
-          <TextInput
-            style={styles.input}
-            value={password}
-            onChangeText={setPassword}
-            placeholder="••••••••"
-            placeholderTextColor="#6b7280"
-            secureTextEntry
-            autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-            textContentType={mode === 'signup' ? 'newPassword' : 'password'}
-            returnKeyType="done"
-            onSubmitEditing={submit}
-            editable={!busy}
-          />
+          <View style={styles.passwordWrap}>
+            <TextInput
+              ref={passwordRef}
+              style={[styles.input, styles.passwordInput]}
+              value={password}
+              onChangeText={setPassword}
+              placeholder="••••••••"
+              placeholderTextColor="#94a3b8"
+              secureTextEntry={!showPassword}
+              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              textContentType={mode === 'signup' ? 'newPassword' : 'password'}
+              returnKeyType="done"
+              onSubmitEditing={() => {
+                if (canSubmit && !busy) submit();
+              }}
+              editable={!busy}
+            />
+            <TouchableOpacity
+              style={styles.passwordToggle}
+              onPress={() => setShowPassword((v) => !v)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.passwordToggleText}>
+                {showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          {pwTooShort ? (
+            <Text style={styles.fieldHint}>{t('auth.passwordMinHint')}</Text>
+          ) : null}
         </View>
       ) : null}
 
@@ -165,22 +202,29 @@ export default function MemberAuthCard({
         onPress={submit}
         disabled={!canSubmit || busy}
       >
-        <Text style={styles.primaryText}>{busy ? t('auth.busy') : t(`auth.action.${mode}`)}</Text>
+        {busy ? (
+          <View style={styles.busyRow}>
+            <ActivityIndicator size="small" color="#ffffff" />
+            <Text style={styles.primaryText}>{t('auth.busy')}</Text>
+          </View>
+        ) : (
+          <Text style={styles.primaryText}>{t(`auth.action.${mode}`)}</Text>
+        )}
       </TouchableOpacity>
 
-      <View style={styles.links}>
-        {mode === 'signin' ? (
-          <TouchableOpacity onPress={() => switchMode('forgot')}>
-            <Text style={styles.link}>{t('auth.link.forgot')}</Text>
-          </TouchableOpacity>
-        ) : mode === 'signup' ? (
-          <Text style={styles.switchHint}>{t('auth.hint')}</Text>
-        ) : (
-          <TouchableOpacity onPress={() => switchMode('signin')}>
-            <Text style={styles.link}>{t('auth.link.back')}</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+      {mode !== 'signup' ? (
+        <View style={styles.links}>
+          {mode === 'signin' ? (
+            <TouchableOpacity onPress={() => switchMode('forgot')}>
+              <Text style={styles.link}>{t('auth.link.forgot')}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={() => switchMode('signin')}>
+              <Text style={styles.link}>{t('auth.link.back')}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      ) : null}
 
       <Text style={styles.hint}>{t('auth.hint')}</Text>
     </View>
@@ -189,63 +233,110 @@ export default function MemberAuthCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#ffffff',
     borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#334155',
+    padding: 4,
   },
-  cardCompact: { marginTop: 10, padding: 14, borderColor: '#3b4252' },
+  cardCompact: {
+    marginTop: 4,
+    padding: 0,
+  },
   tabs: {
     flexDirection: 'row',
-    backgroundColor: '#111827',
-    borderRadius: 10,
-    padding: 3,
-    marginBottom: 12,
+    backgroundColor: '#e0f2fe',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#bae6fd',
+    padding: 4,
+    marginBottom: 8,
   },
-  tab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 8 },
-  tabActive: { backgroundColor: '#2563eb' },
-  tabText: { color: '#94a3b8', fontSize: 12, fontWeight: '700' },
+  tab: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: 9 },
+  tabActive: { backgroundColor: '#0284c7' },
+  tabText: { color: '#0369a1', fontSize: 12, fontWeight: '700' },
   tabTextActive: { color: '#ffffff' },
-  title: { color: '#ffffff', fontSize: 16, fontWeight: '800', marginBottom: 4, textAlign: 'center' },
-  subtitle: { color: '#9ca3af', fontSize: 12, textAlign: 'center', marginBottom: 8 },
+  title: { color: '#0f172a', fontSize: 16, fontWeight: '800', marginTop: 4, marginBottom: 4, textAlign: 'center' },
+  subtitle: { color: '#475569', fontSize: 12, textAlign: 'center', marginBottom: 6 },
   label: {
-    color: '#cbd5e1', fontSize: 11, fontWeight: '800',
-    letterSpacing: 0.3, textTransform: 'uppercase',
-    marginBottom: 6, marginTop: 12,
+    color: '#334155',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
+    marginBottom: 6,
+    marginTop: 12,
   },
   input: {
-    backgroundColor: '#111827',
-    color: '#ffffff',
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#374151',
+    backgroundColor: '#f0f9ff',
+    color: '#0f172a',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
     paddingHorizontal: 12,
-    paddingVertical: 12,
+    paddingVertical: 11,
     fontSize: 15,
   },
+  passwordWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+  },
+  passwordInput: {
+    paddingRight: 58,
+  },
+  passwordToggle: {
+    position: 'absolute',
+    right: 12,
+    paddingVertical: 6,
+    paddingHorizontal: 4,
+  },
+  passwordToggleText: {
+    color: '#0284c7',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  fieldHint: {
+    color: '#d97706',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 4,
+  },
   error: {
-    color: '#fecaca', backgroundColor: '#450a0a', borderRadius: 8,
-    padding: 8, fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center',
+    color: '#b91c1c',
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    borderRadius: 10,
+    padding: 10,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 12,
+    textAlign: 'center',
   },
   notice: {
-    color: '#a7f3d0', backgroundColor: '#052e16', borderRadius: 8,
-    padding: 8, fontSize: 12, fontWeight: '600', marginTop: 10, textAlign: 'center',
+    color: '#15803d',
+    backgroundColor: '#f0fdf4',
+    borderWidth: 1,
+    borderColor: '#86efac',
+    borderRadius: 10,
+    padding: 10,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 12,
+    textAlign: 'center',
   },
   primary: {
-    backgroundColor: '#3b82f6',
-    borderRadius: 10,
+    backgroundColor: '#f97316',
+    borderRadius: 12,
     minHeight: 46,
     justifyContent: 'center',
     alignItems: 'center',
     marginTop: 16,
-    borderWidth: 1,
-    borderColor: '#93c5fd',
+    borderWidth: 1.5,
+    borderColor: '#c2410c',
   },
   primaryDisabled: { opacity: 0.5 },
-  primaryText: { color: '#ffffff', fontWeight: '800', fontSize: 14 },
+  busyRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  primaryText: { color: '#ffffff', fontWeight: '800', fontSize: 15 },
   links: { alignItems: 'center', marginTop: 12 },
-  link: { color: '#60a5fa', fontSize: 12, fontWeight: '600' },
-  switchHint: { color: '#64748b', fontSize: 11, textAlign: 'center', lineHeight: 16 },
-  hint: { color: '#6b7280', fontSize: 10.5, marginTop: 12, textAlign: 'center', lineHeight: 15 },
+  link: { color: '#0284c7', fontSize: 12, fontWeight: '700' },
+  hint: { color: '#475569', fontSize: 11, marginTop: 12, textAlign: 'center', lineHeight: 16 },
 });

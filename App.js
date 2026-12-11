@@ -760,7 +760,6 @@ function AppContent() {
       await applyAuthenticatedUser(data.user);
       return { ok: true, email: data.user.email || cleanEmail };
     } catch (err) {
-      setStatusBanner({ type: 'error', message: err.message });
       return { ok: false, error: err.message };
     } finally {
       setLoading(false);
@@ -800,7 +799,6 @@ function AppContent() {
       setStatusBanner({ type: 'success', message: t('app.ok.verifySent') });
       return { ok: false, needsVerification: true, email: cleanEmail };
     } catch (err) {
-      setStatusBanner({ type: 'error', message: err.message });
       return { ok: false, error: err.message };
     } finally {
       setLoading(false);
@@ -894,7 +892,6 @@ function AppContent() {
       if (error) throw error;
       return { ok: true, message: t('app.ok.verifyResent') };
     } catch (err) {
-      setStatusBanner({ type: 'error', message: err.message });
       return { ok: false, error: err.message };
     } finally {
       setLoading(false);
@@ -912,7 +909,6 @@ function AppContent() {
       if (error) throw error;
       return { ok: true, message: t('app.ok.resetSent') };
     } catch (err) {
-      setStatusBanner({ type: 'error', message: err.message });
       return { ok: false, error: err.message };
     } finally {
       setLoading(false);
@@ -1841,14 +1837,14 @@ function AppContent() {
       {statusBanner ? (
         <Text style={[
           styles.errorText, 
-          statusBanner.type === 'success' && { color: '#10b981' },
-          statusBanner.type === 'info' && { color: '#60a5fa' }
+          statusBanner.type === 'success' && { color: '#15803d' },
+          statusBanner.type === 'info' && { color: '#0369a1' }
         ]}>
           {statusBanner.type === 'error' ? '⚠️ ' : statusBanner.type === 'success' ? '✅ ' : 'ℹ️ '}
           {statusBanner.message}
         </Text>
       ) : null}
-      {loading && <ActivityIndicator size="small" color="#60a5fa" style={{ marginBottom: 10 }} />}
+      {loading && <ActivityIndicator size="small" color="#0284c7" style={{ marginBottom: 10 }} />}
 
       <LobbyScreen
         userRole={userRole}
@@ -1984,24 +1980,24 @@ function AppContent() {
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  container: { flexGrow: 1, backgroundColor: '#bae6fd', alignItems: 'center', justifyContent: 'center', padding: 20 },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowGap10: { flexDirection: 'row', gap: 10 },
   textCenter: { textAlign: 'center' },
-  title: { fontSize: 32, fontWeight: 'bold', color: '#ffffff', textAlign: 'center' },
-  subtitle: { fontSize: 14, color: '#9ca3af', marginBottom: 20, textAlign: 'center' },
-  card: { backgroundColor: '#1e293b', padding: 24, borderRadius: 12, width: '100%', maxWidth: 400, borderWidth: 1, borderColor: '#374151' },
-  cardTitle: { fontSize: 20, fontWeight: '700', color: '#ffffff', marginBottom: 16, textAlign: 'center' },
-  label: { color: '#9ca3af', fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 4 },
-  input: { backgroundColor: '#0f172a', color: '#ffffff', padding: 12, borderRadius: 8, marginBottom: 12, borderWidth: 1, borderColor: '#4b5563', fontSize: 15 },
-  button: { backgroundColor: '#2563eb', padding: 14, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 32, fontWeight: 'bold', color: '#0f172a', textAlign: 'center' },
+  subtitle: { fontSize: 14, color: '#0369a1', marginBottom: 20, textAlign: 'center' },
+  card: { backgroundColor: '#ffffff', padding: 24, borderRadius: 18, width: '100%', maxWidth: 400, borderWidth: 2, borderColor: '#38bdf8' },
+  cardTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 16, textAlign: 'center' },
+  label: { color: '#334155', fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 4 },
+  input: { backgroundColor: '#f0f9ff', color: '#0f172a', padding: 12, borderRadius: 12, marginBottom: 12, borderWidth: 1.5, borderColor: '#bae6fd', fontSize: 15 },
+  button: { backgroundColor: '#f97316', padding: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#c2410c' },
   
-  cancelButton: { backgroundColor: '#dc2626', padding: 12, borderRadius: 8, alignItems: 'center', marginTop: 12 },
+  cancelButton: { backgroundColor: '#ef4444', padding: 12, borderRadius: 12, alignItems: 'center', marginTop: 12 },
   btnText: { color: '#ffffff', fontWeight: '700', fontSize: 15 },
-  errorText: { color: '#f87171', marginBottom: 15, fontWeight: '600', textAlign: 'center' },
-  errorBoundaryContainer: { flex: 1, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center', padding: 40 },
-  errorBoundaryTitle: { fontSize: 24, fontWeight: 'bold', color: '#f87171', marginBottom: 16, textAlign: 'center' },
-  errorBoundaryMessage: { fontSize: 16, color: '#ffffff', marginBottom: 24, textAlign: 'center' },
-  errorBoundaryButton: { backgroundColor: '#2563eb', padding: 14, borderRadius: 8, alignItems: 'center', width: '100%', maxWidth: 300 },
+  errorText: { color: '#b91c1c', marginBottom: 15, fontWeight: '700', textAlign: 'center' },
+  errorBoundaryContainer: { flex: 1, backgroundColor: '#bae6fd', alignItems: 'center', justifyContent: 'center', padding: 40 },
+  errorBoundaryTitle: { fontSize: 24, fontWeight: 'bold', color: '#b91c1c', marginBottom: 16, textAlign: 'center' },
+  errorBoundaryMessage: { fontSize: 16, color: '#0f172a', marginBottom: 24, textAlign: 'center' },
+  errorBoundaryButton: { backgroundColor: '#f97316', padding: 14, borderRadius: 12, alignItems: 'center', width: '100%', maxWidth: 300, borderWidth: 1.5, borderColor: '#c2410c' },
   errorBoundaryButtonText: { color: '#ffffff', fontWeight: '700', fontSize: 15 },
 });

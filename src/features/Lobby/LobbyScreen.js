@@ -57,6 +57,8 @@ export default function LobbyScreen({
 }) {
   const { t, language } = useLanguage();
   const [showHomeAuth, setShowHomeAuth] = useState(false);
+  const [homeAuthMode, setHomeAuthMode] = useState('signin');
+  const isHome = !userRole && !currentRoom;
   const [showAccount, setShowAccount] = useState(false);
   const [accountNickname, setAccountNickname] = useState('');
   const [accountPassword, setAccountPassword] = useState('');
@@ -149,9 +151,9 @@ export default function LobbyScreen({
   const renderStatusBanner = () => {
     if (!statusBanner?.message) return null;
     const bannerStyles = {
-      error: { backgroundColor: '#7f1d1d', borderColor: '#f87171', textColor: '#f87171', icon: '⚠️ ' },
-      success: { backgroundColor: '#064e3b', borderColor: '#34d399', textColor: '#34d399', icon: '✅ ' },
-      info: { backgroundColor: '#1e3a8a', borderColor: '#60a5fa', textColor: '#60a5fa', icon: 'ℹ️ ' }
+      error: { backgroundColor: '#fef2f2', borderColor: '#fca5a5', textColor: '#b91c1c', icon: '⚠️ ' },
+      success: { backgroundColor: '#f0fdf4', borderColor: '#86efac', textColor: '#15803d', icon: '✅ ' },
+      info: { backgroundColor: '#f0f9ff', borderColor: '#7dd3fc', textColor: '#0369a1', icon: 'ℹ️ ' }
     };
     const style = bannerStyles[statusBanner.type] || bannerStyles.info;
     return (
@@ -168,8 +170,8 @@ export default function LobbyScreen({
       {currentRoom?.status !== 'playing' ? (
         <View style={[styles.lobbyHeader, !currentRoom && styles.lobbyHeaderHome]}>
           <View style={styles.lobbyHeaderCenter}>
-            <Text style={styles.lobbyHeaderTitle}>{t('app.title')} 🃏</Text>
-            <Text style={styles.lobbyHeaderSubtitle}>{t('app.subtitle')}</Text>
+            <Text style={[styles.lobbyHeaderTitle, styles.lobbyHeaderTitleHome]}>{t('app.title')} 🃏</Text>
+            <Text style={[styles.lobbyHeaderSubtitle, styles.lobbyHeaderSubtitleHome]}>{t('app.subtitle')}</Text>
           </View>
           <View style={styles.lobbyHeaderLanguage}>
             <LanguageSwitcher />
@@ -178,130 +180,162 @@ export default function LobbyScreen({
       ) : null}
 
       {!userRole && !currentRoom && (
-        <View style={styles.card}>
+        <View style={[styles.card, styles.homeCard]}>
           <View style={styles.homeHeader}>
-            <Text style={styles.cardTitle}>{t('app.access.title')}</Text>
-            <TouchableOpacity onPress={onOpenGuide} style={styles.guideButton}>
-              <Text style={styles.guideButtonText}>{t('app.gameGuide')}</Text>
+            <Text style={styles.homeTitle}>{t('home.entrance.title')}</Text>
+            <TouchableOpacity onPress={onOpenGuide} style={styles.homeGuideButton}>
+              <Text style={styles.homeGuideButtonText}>{t('app.gameGuide')}</Text>
             </TouchableOpacity>
           </View>
 
           {renderStatusBanner()}
 
           {pendingInviteCode && !showHomeAuth ? (
-            <View style={styles.inviteCard}>
-              <Text style={styles.inviteTitle}>
+            <View style={styles.homeInviteCard}>
+              <Text style={styles.homeInviteTitle}>
                 {t('home.invite.title', { code: pendingInviteCode })}
               </Text>
-              <Text style={styles.inviteBody}>{t('home.invite.body')}</Text>
+              <Text style={styles.homeInviteBody}>{t('home.invite.body')}</Text>
               {isAnonymous ? (
                 <>
                   <TouchableOpacity
-                    style={[styles.button, styles.inviteJoin]}
-                    onPress={() => setUserRole('guest')}
+                    style={[styles.button, styles.homePrimaryBtn]}
+                    onPress={() => {
+                      setHomeAuthMode('signin');
+                      setShowHomeAuth(true);
+                    }}
                   >
-                    <Text style={styles.btnText}>{t('home.invite.joinGuest')}</Text>
+                    <Text style={styles.btnText}>{t('home.invite.signInJoin')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    style={styles.inviteSignIn}
-                    onPress={() => setShowHomeAuth(true)}
+                    style={styles.homeSecondaryBtn}
+                    onPress={() => setUserRole('guest')}
                   >
-                    <Text style={styles.inviteSignInText}>{t('home.invite.signInJoin')}</Text>
+                    <Text style={styles.homeSecondaryBtnText}>{t('home.invite.joinGuest')}</Text>
                   </TouchableOpacity>
                 </>
               ) : (
                 <TouchableOpacity
-                  style={[styles.button, styles.inviteJoin]}
+                  style={[styles.button, styles.homePrimaryBtn]}
                   onPress={() => setUserRole('guest')}
                 >
                   <Text style={styles.btnText}>{t('home.invite.join')}</Text>
                 </TouchableOpacity>
               )}
               <TouchableOpacity style={styles.inviteDismiss} onPress={onDismissInvite}>
-                <Text style={styles.inviteDismissText}>{t('home.invite.dismiss')}</Text>
+                <Text style={styles.homeInviteDismissText}>{t('home.invite.dismiss')}</Text>
               </TouchableOpacity>
             </View>
           ) : null}
 
           {!authReady ? (
-            <Text style={styles.homeChecking}>{t('home.checking')}</Text>
-          ) : (
+            <Text style={styles.homeCheckingLight}>{t('home.checking')}</Text>
+          ) : !isAnonymous ? (
             <>
-              {(!isAnonymous || !showHomeAuth) ? (
-              <View style={[styles.authStatus, isAnonymous ? styles.authStatusGuest : styles.authStatusMember]}>
+              <View style={[styles.authStatus, styles.authStatusMember]}>
                 <View style={styles.authStatusText}>
-                  <Text style={styles.authBadge}>
-                    {isAnonymous ? t('home.guestBadge') : t('home.memberBadge')}
+                  <Text style={styles.homeMemberBadge}>{t('home.memberBadge')}</Text>
+                  <Text style={styles.homeIdentity} numberOfLines={1}>
+                    {nickname.trim() || authenticatedEmail || t('app.signedIn')}
                   </Text>
-                  <Text style={styles.authIdentity} numberOfLines={1}>
-                    {isAnonymous
-                      ? t('home.guestMode')
-                      : (nickname.trim() || authenticatedEmail || t('app.signedIn'))}
-                  </Text>
-                  {!isAnonymous && authenticatedEmail ? (
-                    <Text style={styles.authEmail} numberOfLines={1}>{authenticatedEmail}</Text>
+                  {authenticatedEmail ? (
+                    <Text style={styles.homeEmail} numberOfLines={1}>{authenticatedEmail}</Text>
                   ) : null}
                 </View>
-                {!isAnonymous ? (
-                  <View style={styles.homeAccountActions}>
-                    <TouchableOpacity
-                      style={styles.homeAccount}
-                      onPress={() => {
-                        setAccountNickname(nickname);
-                        setAccountPassword('');
-                        setAccountPassword2('');
-                        setAccountError('');
-                        setAccountNotice('');
-                        setShowAccount(true);
-                      }}
-                    >
-                      <Text style={styles.homeAccountText}>{t('account.button')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={styles.homeSignOut} onPress={onMemberSignOut}>
-                      <Text style={styles.homeSignOutText}>{t('home.signOut')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-              </View>
-              ) : null}
-
-              {isAnonymous ? (
-                <>
+                <View style={styles.homeAccountActions}>
                   <TouchableOpacity
-                    style={styles.memberAuthToggle}
-                    onPress={() => setShowHomeAuth(v => !v)}
+                    style={styles.homeAccountLight}
+                    onPress={() => {
+                      setAccountNickname(nickname);
+                      setAccountPassword('');
+                      setAccountPassword2('');
+                      setAccountError('');
+                      setAccountNotice('');
+                      setShowAccount(true);
+                    }}
                   >
-                    <Text style={styles.memberAuthToggleText}>
-                      {showHomeAuth ? t('home.hideMemberAuth') : t('home.memberAuth')}
-                    </Text>
+                    <Text style={styles.homeAccountLightText}>{t('account.button')}</Text>
                   </TouchableOpacity>
-                  {showHomeAuth ? (
-                    <MemberAuthCard
-                      compact
-                      loading={loading}
-                      onSignIn={onMemberSignIn}
-                      onSignUp={onMemberSignUp}
-                      onForgotPassword={onForgotPassword}
-                      onResendVerification={onResendVerification}
-                    />
-                  ) : null}
-                </>
-              ) : null}
+                  <TouchableOpacity style={styles.homeSignOutLight} onPress={onMemberSignOut}>
+                    <Text style={styles.homeSignOutLightText}>{t('home.signOut')}</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
 
               <TouchableOpacity
-                style={[styles.button, styles.hostButton, isAnonymous && styles.buttonDisabled]}
-                disabled={isAnonymous || loading}
+                style={[styles.button, styles.homeHostBtn]}
+                disabled={loading}
                 onPress={() => setUserRole('host')}
               >
                 <Text style={styles.btnText}>{t('app.role.host')}</Text>
               </TouchableOpacity>
 
-              <TouchableOpacity style={[styles.button, styles.joinButton]} onPress={() => setUserRole('guest')}>
+              <TouchableOpacity
+                style={[styles.button, styles.homePrimaryBtn]}
+                onPress={() => setUserRole('guest')}
+              >
                 <Text style={styles.btnText}>{t('app.role.guest')}</Text>
               </TouchableOpacity>
-              {isAnonymous ? (
-                <Text style={styles.hostPrompt}>{t('home.guestHelper')}</Text>
-              ) : null}
+            </>
+          ) : showHomeAuth ? (
+            <>
+              <TouchableOpacity
+                style={styles.backToHomeBtn}
+                onPress={() => setShowHomeAuth(false)}
+              >
+                <Text style={styles.backToHomeText}>{t('home.entrance.backToHome')}</Text>
+              </TouchableOpacity>
+              <MemberAuthCard
+                compact
+                initialMode={homeAuthMode}
+                loading={loading}
+                onSignIn={onMemberSignIn}
+                onSignUp={onMemberSignUp}
+                onForgotPassword={onForgotPassword}
+                onResendVerification={onResendVerification}
+              />
+            </>
+          ) : (
+            <>
+              <View style={styles.heroBox}>
+                <View style={styles.heroBadge}>
+                  <Text style={styles.heroBadgeText}>★ {t('home.entrance.badge')}</Text>
+                </View>
+                <Text style={styles.heroTitle}>{t('home.entrance.pitchTitle')}</Text>
+                <Text style={styles.heroSub}>{t('home.entrance.pitchSub')}</Text>
+                <TouchableOpacity
+                  style={[styles.button, styles.homePrimaryBtn]}
+                  onPress={() => {
+                    setHomeAuthMode('signin');
+                    setShowHomeAuth(true);
+                  }}
+                >
+                  <Text style={styles.btnText}>{t('home.entrance.signInPrimary')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.heroCreateLink}
+                  onPress={() => {
+                    setHomeAuthMode('signup');
+                    setShowHomeAuth(true);
+                  }}
+                >
+                  <Text style={styles.heroCreateLinkText}>{t('home.entrance.createAccount')}</Text>
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.orRow}>
+                <View style={styles.orLine} />
+                <Text style={styles.orText}>{t('home.entrance.or')}</Text>
+                <View style={styles.orLine} />
+              </View>
+
+              <TouchableOpacity
+                style={styles.homeSecondaryBtn}
+                onPress={() => setUserRole('guest')}
+              >
+                <Text style={styles.homeSecondaryBtnText}>{t('home.entrance.joinGuest')}</Text>
+              </TouchableOpacity>
+              <Text style={styles.homeGuestNote}>{t('home.entrance.guestNote')}</Text>
             </>
           )}
         </View>
@@ -322,7 +356,7 @@ export default function LobbyScreen({
               <TextInput
                 style={styles.input}
                 placeholder={t('lobby.host.passcodePlaceholder')}
-                placeholderTextColor="#6b7280"
+                placeholderTextColor="#94a3b8"
                 keyboardType="numeric"
                 maxLength={4}
                 value={roomPasscode}
@@ -453,7 +487,7 @@ export default function LobbyScreen({
             <TextInput
               style={styles.input}
               placeholder={t('lobby.guest.nicknamePlaceholder')}
-              placeholderTextColor="#6b7280"
+              placeholderTextColor="#94a3b8"
               value={nickname}
               onChangeText={setNickname}
             />
@@ -472,7 +506,7 @@ export default function LobbyScreen({
           <TextInput
             style={styles.input}
             placeholder={t('lobby.guest.codePlaceholder')}
-            placeholderTextColor="#6b7280"
+            placeholderTextColor="#94a3b8"
             keyboardType="number-pad"
             maxLength={10}
             value={joinRoomCode}
@@ -483,7 +517,7 @@ export default function LobbyScreen({
           <TextInput
             style={styles.input}
             placeholder={t('lobby.guest.passcodePlaceholder')}
-            placeholderTextColor="#6b7280"
+            placeholderTextColor="#94a3b8"
             keyboardType="numeric"
             secureTextEntry
             maxLength={4}
@@ -777,7 +811,7 @@ export default function LobbyScreen({
                   value={accountNickname}
                   onChangeText={setAccountNickname}
                   placeholder={t('account.nicknamePlaceholder')}
-                  placeholderTextColor="#6b7280"
+                  placeholderTextColor="#94a3b8"
                   autoCapitalize="words"
                   editable={!loading}
                 />
@@ -801,7 +835,7 @@ export default function LobbyScreen({
                   value={accountPassword}
                   onChangeText={setAccountPassword}
                   placeholder={t('account.newPassword')}
-                  placeholderTextColor="#6b7280"
+                  placeholderTextColor="#94a3b8"
                   secureTextEntry
                   autoComplete="new-password"
                   textContentType="newPassword"
@@ -812,7 +846,7 @@ export default function LobbyScreen({
                   value={accountPassword2}
                   onChangeText={setAccountPassword2}
                   placeholder={t('account.confirmPassword')}
-                  placeholderTextColor="#6b7280"
+                  placeholderTextColor="#94a3b8"
                   secureTextEntry
                   autoComplete="new-password"
                   textContentType="newPassword"
@@ -960,26 +994,28 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     padding: 12,
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#374151',
+    backgroundColor: '#f0f9ff',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
     marginBottom: 16
   },
   hostStatusText: {
-    color: '#10b981',
-    fontWeight: '600',
+    color: '#15803d',
+    fontWeight: '700',
     fontSize: 14
   },
   signOutButton: {
-    backgroundColor: '#dc2626',
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
     paddingVertical: 6,
     paddingHorizontal: 12,
-    borderRadius: 6
+    borderRadius: 8
   },
   signOutButtonText: {
-    color: '#ffffff',
-    fontWeight: '600',
+    color: '#dc2626',
+    fontWeight: '700',
     fontSize: 12
   },
   linkRow: {
@@ -989,12 +1025,12 @@ const styles = StyleSheet.create({
     gap: 10
   },
   linkText: {
-    color: '#60a5fa',
+    color: '#0284c7',
     fontSize: 14,
-    fontWeight: '500'
+    fontWeight: '600'
   },
   bodyText: {
-    color: '#9ca3af',
+    color: '#475569',
     fontSize: 14,
     textAlign: 'center',
     marginBottom: 20,
@@ -1004,89 +1040,89 @@ const styles = StyleSheet.create({
     opacity: 0.5
   },
   card: {
-    backgroundColor: '#1e293b',
+    backgroundColor: '#ffffff',
     padding: 24,
-    borderRadius: 12,
+    borderRadius: 18,
     width: '100%',
     maxWidth: 400,
-    borderWidth: 1,
-    borderColor: '#374151'
+    borderWidth: 2,
+    borderColor: '#38bdf8'
   },
   cardWide: {
-    backgroundColor: '#1e293b',
+    backgroundColor: '#ffffff',
     padding: 24,
-    borderRadius: 12,
+    borderRadius: 18,
     width: '100%',
     maxWidth: 600,
-    borderWidth: 1,
-    borderColor: '#374151'
+    borderWidth: 2,
+    borderColor: '#38bdf8'
   },
   cardTitle: {
     fontSize: 20,
-    fontWeight: 'bold',
-    color: '#ffffff',
+    fontWeight: '800',
+    color: '#0f172a',
     marginBottom: 16,
     textAlign: 'center'
   },
   label: {
-    color: '#e2e8f0',
-    fontSize: 14,
-    fontWeight: '600',
+    color: '#334155',
+    fontSize: 13,
+    fontWeight: '700',
     marginBottom: 6,
     marginTop: 12
   },
   infoText: {
-    color: '#60a5fa',
+    color: '#0369a1',
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: '600',
     marginBottom: 12,
     marginTop: 4,
     fontStyle: 'italic'
   },
   input: {
-    backgroundColor: '#0f172a',
-    color: '#ffffff',
+    backgroundColor: '#f0f9ff',
+    color: '#0f172a',
     padding: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
     fontSize: 16,
     marginBottom: 12
   },
   readonlyField: {
-    backgroundColor: '#0f172a',
-    borderWidth: 1,
-    borderColor: '#334155',
-    borderRadius: 8,
+    backgroundColor: '#f0f9ff',
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
+    borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 12,
     marginBottom: 4,
-    opacity: 0.85,
+    opacity: 0.9,
   },
-  readonlyValue: { color: '#cbd5e1', fontSize: 14, fontWeight: '700' },
+  readonlyValue: { color: '#334155', fontSize: 14, fontWeight: '700' },
   accountHint: { color: '#64748b', fontSize: 10.5, marginTop: 2, marginBottom: 10 },
   button: {
-    backgroundColor: '#2563eb',
+    backgroundColor: '#f97316',
     paddingVertical: 14,
     paddingHorizontal: 20,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#60a5fa'
+    borderWidth: 1.5,
+    borderColor: '#c2410c'
   },
   cancelButton: {
-    backgroundColor: '#dc2626',
+    backgroundColor: '#ef4444',
     paddingVertical: 14,
     paddingHorizontal: 20,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: 'center',
     marginTop: 16,
-    borderWidth: 1,
-    borderColor: '#ef4444'
+    borderWidth: 1.5,
+    borderColor: '#b91c1c'
   },
   btnText: {
     color: '#ffffff',
-    fontWeight: '700',
+    fontWeight: '800',
     fontSize: 16
   },
   rowSelector: {
@@ -1095,20 +1131,20 @@ const styles = StyleSheet.create({
     marginBottom: 12
   },
   chip: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#f0f9ff',
     paddingVertical: 8,
     paddingHorizontal: 12,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#4b5563',
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
     alignItems: 'center'
   },
   chipActive: {
-    backgroundColor: '#2563eb',
-    borderColor: '#60a5fa'
+    backgroundColor: '#fef08a',
+    borderColor: '#f59e0b'
   },
   chipText: {
-    color: '#ffffff',
+    color: '#0f172a',
     fontSize: 12,
     fontWeight: '700'
   },
@@ -1119,38 +1155,38 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     gap: 8,
   },
-  waitingTitle: { color: '#ffffff', fontSize: 15, fontWeight: '800', flex: 1 },
+  waitingTitle: { color: '#0f172a', fontSize: 15, fontWeight: '800', flex: 1 },
   waitingGuide: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#f0f9ff',
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#7dd3fc',
   },
-  waitingGuideText: { color: '#e2e8f0', fontSize: 12, fontWeight: '700' },
+  waitingGuideText: { color: '#0369a1', fontSize: 12, fontWeight: '700' },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 6 },
   metaPill: {
-    color: '#cbd5e1',
+    color: '#334155',
     fontSize: 10,
     fontWeight: '700',
-    backgroundColor: '#0f172a',
+    backgroundColor: '#f0f9ff',
     borderWidth: 1,
-    borderColor: '#334155',
+    borderColor: '#bae6fd',
     borderRadius: 999,
     paddingHorizontal: 8,
     paddingVertical: 4,
   },
-  metaPillGood: { color: '#a7f3d0', borderColor: '#10b981' },
-  metaPillWarn: { color: '#fde68a', borderColor: '#f59e0b' },
+  metaPillGood: { color: '#15803d', backgroundColor: '#f0fdf4', borderColor: '#22c55e' },
+  metaPillWarn: { color: '#b45309', backgroundColor: '#fffbeb', borderColor: '#f59e0b' },
   lobbyTitle: {
     fontSize: 24,
     fontWeight: '800',
-    color: '#ffffff',
+    color: '#0f172a',
     textAlign: 'center'
   },
   subTitleText: {
-    color: '#9ca3af',
+    color: '#475569',
     textAlign: 'center',
     marginBottom: 16,
     fontSize: 14
@@ -1160,94 +1196,95 @@ const styles = StyleSheet.create({
     marginVertical: 10
   },
   seatBadge: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#f0f9ff',
     padding: 12,
-    borderRadius: 8,
-    borderWidth: 1, borderColor: '#374151'
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd'
   },
   seatText: {
-    color: '#ffffff',
+    color: '#0f172a',
     fontSize: 15,
-    fontWeight: '500'
+    fontWeight: '600'
   },
   guestStatusBanner: {
-    backgroundColor: '#0f172a',
+    backgroundColor: '#fff7ed',
     padding: 14,
-    borderRadius: 8,
+    borderRadius: 12,
     marginTop: 20,
-    borderWidth: 1,
-    borderColor: '#334155',
+    borderWidth: 1.5,
+    borderColor: '#fb923c',
     alignItems: 'center'
   },
   guestStatusText: {
-    color: '#9ca3af',
-    fontWeight: '600',
+    color: '#9a3412',
+    fontWeight: '700',
     fontSize: 14
   },
   memberAuthToggleWrap: { marginTop: 16 },
   memberAuthToggle: {
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#334155',
-    backgroundColor: '#0f172a',
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
+    backgroundColor: '#f0f9ff',
     alignItems: 'center'
   },
-  memberAuthToggleText: { color: '#60a5fa', fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  memberAuthToggleText: { color: '#0284c7', fontSize: 12, fontWeight: '700', textAlign: 'center' },
   saveStatusLine: { fontSize: 11, fontWeight: '700', marginBottom: 10, textAlign: 'center' },
-  saveStatusReady: { color: '#10b981' },
-  saveStatusPending: { color: '#f59e0b' },
-  badgeMember: { color: '#10b981', fontSize: 11, fontWeight: '700' },
-  badgeGuest: { color: '#9ca3af', fontSize: 11, fontWeight: '700' },
-  passcodeText: { color: '#e2e8f0', fontSize: 12, fontWeight: '700', marginBottom: 6, textAlign: 'center' },
-  savedGamesSection: { marginTop: 20, borderTopWidth: 1, borderColor: '#334155', paddingTop: 12 },
-  savedGamesTitle: { color: '#e2e8f0', fontSize: 13, fontWeight: '800', marginBottom: 8 },
-  savedGamesLoading: { color: '#9ca3af', fontSize: 12, marginTop: 12, textAlign: 'center' },
+  saveStatusReady: { color: '#15803d' },
+  saveStatusPending: { color: '#d97706' },
+  badgeMember: { color: '#15803d', fontSize: 11, fontWeight: '700' },
+  badgeGuest: { color: '#64748b', fontSize: 11, fontWeight: '700' },
+  passcodeText: { color: '#334155', fontSize: 12, fontWeight: '700', marginBottom: 6, textAlign: 'center' },
+  savedGamesSection: { marginTop: 20, borderTopWidth: 1.5, borderColor: '#e0f2fe', paddingTop: 12 },
+  savedGamesTitle: { color: '#0f172a', fontSize: 13, fontWeight: '800', marginBottom: 8 },
+  savedGamesLoading: { color: '#475569', fontSize: 12, marginTop: 12, textAlign: 'center' },
   savedGameRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#0f172a',
-    borderRadius: 8,
+    backgroundColor: '#f0f9ff',
+    borderRadius: 12,
     padding: 10,
     marginBottom: 8,
-    borderWidth: 1,
-    borderColor: '#334155'
+    borderWidth: 1.5,
+    borderColor: '#bae6fd'
   },
-  savedGameTitle: { color: '#ffffff', fontSize: 12, fontWeight: '700' },
-  savedGameMeta: { color: '#9ca3af', fontSize: 10, marginTop: 2 },
-  savedGameResumeBtn: { backgroundColor: '#10b981', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10 },
+  savedGameTitle: { color: '#0f172a', fontSize: 12, fontWeight: '700' },
+  savedGameMeta: { color: '#475569', fontSize: 10, marginTop: 2 },
+  savedGameResumeBtn: { backgroundColor: '#22c55e', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
   savedGameResumeText: { color: '#ffffff', fontSize: 11, fontWeight: '800' },
-  savedGameDeleteBtn: { backgroundColor: '#7f1d1d', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 10 },
-  savedGameDeleteText: { color: '#f87171', fontSize: 11, fontWeight: '800' },
+  savedGameDeleteBtn: { backgroundColor: '#fef2f2', borderWidth: 1, borderColor: '#fca5a5', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
+  savedGameDeleteText: { color: '#dc2626', fontSize: 11, fontWeight: '800' },
   resumeBanner: {
-    backgroundColor: '#0f172a',
-    borderRadius: 10,
+    backgroundColor: '#f0f9ff',
+    borderRadius: 12,
     padding: 12,
     marginBottom: 14,
-    borderWidth: 1,
-    borderColor: '#60a5fa'
+    borderWidth: 1.5,
+    borderColor: '#38bdf8'
   },
-  resumeBannerTitle: { color: '#60a5fa', fontSize: 13, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
-  resumeProgress: { color: '#9ca3af', fontSize: 11, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  resumeBannerTitle: { color: '#0369a1', fontSize: 13, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
+  resumeProgress: { color: '#475569', fontSize: 11, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
   resumeChecklist: { gap: 4 },
   resumeCheckRow: { fontSize: 12, fontWeight: '600' },
-  resumeSeated: { color: '#10b981' },
-  resumeWaiting: { color: '#f59e0b' },
+  resumeSeated: { color: '#15803d' },
+  resumeWaiting: { color: '#d97706' },
   backLink: { marginTop: 16, alignItems: 'center', paddingVertical: 10 },
-  backLinkText: { color: '#60a5fa', fontSize: 13, fontWeight: '700' },
+  backLinkText: { color: '#0284c7', fontSize: 13, fontWeight: '700' },
   readOnlyPill: {
-    backgroundColor: '#0f172a', borderRadius: 8, borderWidth: 1,
-    borderColor: '#334155', paddingVertical: 10, alignItems: 'center', marginBottom: 12,
+    backgroundColor: '#f0f9ff', borderRadius: 10, borderWidth: 1.5,
+    borderColor: '#bae6fd', paddingVertical: 10, alignItems: 'center', marginBottom: 12,
   },
-  readOnlyPillText: { color: '#e2e8f0', fontSize: 13, fontWeight: '700' },
-  gameNameText: { color: '#60a5fa', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
-  teamLineText: { color: '#9ca3af', fontSize: 11, fontWeight: '600', textAlign: 'center', marginBottom: 6 },
-  teamModeText: { color: '#9ca3af', fontSize: 11, fontWeight: '600', textAlign: 'center', marginBottom: 6 },
-  teamTagText: { color: '#60a5fa', fontSize: 10, fontWeight: '700' },
+  readOnlyPillText: { color: '#0f172a', fontSize: 13, fontWeight: '700' },
+  gameNameText: { color: '#0284c7', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  teamLineText: { color: '#475569', fontSize: 11, fontWeight: '600', textAlign: 'center', marginBottom: 6 },
+  teamModeText: { color: '#475569', fontSize: 11, fontWeight: '600', textAlign: 'center', marginBottom: 6 },
+  teamTagText: { color: '#0284c7', fontSize: 10, fontWeight: '700' },
   swapRow: { flexDirection: 'row', justifyContent: 'flex-end', marginTop: 6 },
-  swapText: { color: '#38bdf8', fontSize: 11, fontWeight: '800' },
+  swapText: { color: '#0284c7', fontSize: 11, fontWeight: '800' },
   lobbyHeader: {
     position: 'relative',
     flexDirection: 'row',
@@ -1269,52 +1306,170 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   lobbyHeaderTitle: { color: '#ffffff', fontSize: 20, fontWeight: '800', textAlign: 'center' },
+  lobbyHeaderTitleHome: { color: '#0f172a' },
   lobbyHeaderSubtitle: { color: '#9ca3af', fontSize: 10.5, marginTop: 1, textAlign: 'center' },
+  lobbyHeaderSubtitleHome: { color: '#0369a1', fontWeight: '600' },
+  homeCard: {
+    backgroundColor: '#ffffff',
+    borderColor: '#38bdf8',
+    borderWidth: 2,
+    borderRadius: 18,
+    padding: 20,
+  },
+  homeTitle: { color: '#0f172a', fontSize: 18, fontWeight: '800' },
+  homeGuideButton: {
+    backgroundColor: '#f0f9ff',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#7dd3fc',
+  },
+  homeGuideButtonText: { color: '#0369a1', fontSize: 12, fontWeight: '700' },
+  homeCheckingLight: { color: '#475569', fontSize: 12, textAlign: 'center', paddingVertical: 14 },
+  homeMemberBadge: {
+    color: '#854d0e',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.5,
+    alignSelf: 'flex-start',
+    backgroundColor: '#fef08a',
+    borderWidth: 1,
+    borderColor: '#facc15',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  homeIdentity: { color: '#0f172a', fontSize: 14, fontWeight: '700', marginTop: 3 },
+  homeEmail: { color: '#475569', fontSize: 11, marginTop: 1 },
+  homeAccountLight: {
+    backgroundColor: '#f0f9ff',
+    borderWidth: 1,
+    borderColor: '#bae6fd',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  homeAccountLightText: { color: '#0369a1', fontSize: 11, fontWeight: '700' },
+  homeSignOutLight: {
+    backgroundColor: '#fef2f2',
+    borderWidth: 1,
+    borderColor: '#fca5a5',
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  homeSignOutLightText: { color: '#dc2626', fontSize: 11, fontWeight: '700' },
+  homeHostBtn: {
+    backgroundColor: '#22c55e',
+    borderColor: '#15803d',
+    borderWidth: 1.5,
+    borderRadius: 12,
+    marginTop: 10,
+  },
+  homePrimaryBtn: {
+    backgroundColor: '#f97316',
+    borderColor: '#c2410c',
+    borderWidth: 1.5,
+    borderRadius: 12,
+    marginTop: 10,
+  },
+  homeSecondaryBtn: {
+    backgroundColor: '#f0f9ff',
+    borderColor: '#0284c7',
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+  },
+  homeSecondaryBtnText: { color: '#0369a1', fontSize: 14, fontWeight: '800' },
+  homeGuestNote: { color: '#475569', fontSize: 11, textAlign: 'center', marginTop: 6 },
+  heroBox: {
+    backgroundColor: '#fff7ed',
+    borderColor: '#fb923c',
+    borderWidth: 1.5,
+    borderRadius: 14,
+    padding: 14,
+  },
+  heroBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#fef08a',
+    borderColor: '#facc15',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    marginBottom: 8,
+  },
+  heroBadgeText: { color: '#854d0e', fontSize: 11, fontWeight: '800' },
+  heroTitle: { color: '#0f172a', fontSize: 15, fontWeight: '800' },
+  heroSub: { color: '#334155', fontSize: 12, marginTop: 4, lineHeight: 17 },
+  heroCreateLink: { alignItems: 'center', paddingTop: 10, paddingBottom: 2 },
+  heroCreateLinkText: { color: '#c2410c', fontSize: 12, fontWeight: '800' },
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginVertical: 14 },
+  orLine: { flex: 1, height: 1, backgroundColor: '#bae6fd' },
+  orText: { color: '#475569', fontSize: 11, fontWeight: '700', textTransform: 'uppercase' },
+  backToHomeBtn: { alignSelf: 'flex-start', paddingVertical: 4, marginBottom: 6 },
+  backToHomeText: { color: '#0284c7', fontSize: 12, fontWeight: '800' },
+  homeInviteCard: {
+    backgroundColor: '#fff7ed',
+    borderWidth: 1.5,
+    borderColor: '#fb923c',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 12,
+    gap: 8,
+  },
+  homeInviteTitle: { color: '#0f172a', fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  homeInviteBody: { color: '#334155', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  homeInviteDismissText: { color: '#475569', fontSize: 11, fontWeight: '700' },
   savedModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
   savedModalCard: {
-    backgroundColor: '#1e293b',
-    borderRadius: 14,
+    backgroundColor: '#ffffff',
+    borderRadius: 18,
     padding: 18,
     width: '100%',
     maxWidth: 420,
-    borderWidth: 1,
-    borderColor: '#374151',
+    borderWidth: 2,
+    borderColor: '#38bdf8',
   },
   savedModalTitle: {
-    color: '#ffffff',
+    color: '#0f172a',
     fontSize: 17,
     fontWeight: '800',
     textAlign: 'center',
     marginBottom: 6,
   },
   savedModalGame: {
-    color: '#60a5fa',
+    color: '#0284c7',
     fontSize: 15,
     fontWeight: '800',
     textAlign: 'center',
     marginBottom: 4,
   },
   savedModalMeta: {
-    color: '#9ca3af',
+    color: '#475569',
     fontSize: 11,
     textAlign: 'center',
     marginBottom: 12,
   },
   savedModalLabel: {
-    color: '#e2e8f0',
+    color: '#334155',
     fontSize: 12,
     fontWeight: '800',
     marginTop: 8,
     marginBottom: 4,
   },
   savedModalStatus: {
-    color: '#cbd5e1',
+    color: '#334155',
     fontSize: 12,
     marginBottom: 4,
   },
@@ -1323,7 +1478,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   savedModalPlayer: {
-    color: '#cbd5e1',
+    color: '#334155',
     fontSize: 11,
     lineHeight: 18,
   },
@@ -1335,22 +1490,22 @@ const styles = StyleSheet.create({
   savedModalCancel: {
     flex: 1,
     paddingVertical: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#475569',
-    backgroundColor: '#0f172a',
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: '#bae6fd',
+    backgroundColor: '#f0f9ff',
     alignItems: 'center',
   },
   savedModalCancelText: {
-    color: '#cbd5e1',
+    color: '#0369a1',
     fontSize: 12,
     fontWeight: '700',
   },
   savedModalOpen: {
     flex: 1.4,
     paddingVertical: 10,
-    borderRadius: 8,
-    backgroundColor: '#10b981',
+    borderRadius: 10,
+    backgroundColor: '#22c55e',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1368,8 +1523,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   accountPrimary: {
-    backgroundColor: '#2563eb',
-    borderRadius: 8,
+    backgroundColor: '#f97316',
+    borderRadius: 10,
     paddingVertical: 10,
     alignItems: 'center',
     marginTop: 10,
@@ -1380,8 +1535,8 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   accountError: {
-    color: '#fecaca',
-    backgroundColor: '#450a0a',
+    color: '#b91c1c',
+    backgroundColor: '#fef2f2',
     borderRadius: 8,
     padding: 8,
     fontSize: 11,
@@ -1390,8 +1545,8 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   accountNotice: {
-    color: '#a7f3d0',
-    backgroundColor: '#052e16',
+    color: '#15803d',
+    backgroundColor: '#f0fdf4',
     borderRadius: 8,
     padding: 8,
     fontSize: 11,

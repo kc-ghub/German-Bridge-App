@@ -125,7 +125,7 @@ export default function BidWheel({
 const styles = StyleSheet.create({
   centerArenaSubText: {
     fontSize: 13,
-    color: '#94a3b8',
+    color: '#475569',
     fontWeight: '600',
     textAlign: 'center',
   },
