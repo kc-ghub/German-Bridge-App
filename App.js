@@ -185,6 +185,18 @@ function AppContent() {
   const recordedMatchKeysRef = useRef(new Set());
   const clientSessionIdRef = useRef(null);
   const isEvictingRef = useRef(false);
+  const [sessionClaimed, setSessionClaimed] = useState(false);
+
+  const clearClientSessionId = () => {
+    clientSessionIdRef.current = null;
+    if (typeof sessionStorage !== 'undefined') {
+      try {
+        sessionStorage.removeItem(CLIENT_SESSION_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
 
   const getOrCreateClientSessionId = (forceNew = false) => {
     if (!forceNew && clientSessionIdRef.current) return clientSessionIdRef.current;
@@ -417,6 +429,7 @@ function AppContent() {
     }
     if (claimSession) {
       await claimActiveSession(authUser.id, forceNewSession);
+      setSessionClaimed(true);
     }
     fetchMemberStats(authUser.id);
   };
@@ -590,6 +603,8 @@ function AppContent() {
           setTimeout(() => { void applyAuthenticatedUser(user, { claimSession: shouldClaim }); }, 0);
         }
       } else if (event === 'SIGNED_OUT') {
+        setSessionClaimed(false);
+        clearClientSessionId();
         setAuthUser(null);
         setUserId(null);
         setIsAnonymous(true);
@@ -607,11 +622,13 @@ function AppContent() {
 
   // "Newest Login Wins" single-session enforcement for registered members
   useEffect(() => {
-    if (isAnonymous || !userId) return undefined;
+    if (isAnonymous || !userId || !sessionClaimed) return undefined;
 
     const handleEviction = async () => {
       if (isEvictingRef.current) return;
       isEvictingRef.current = true;
+      setSessionClaimed(false);
+      clearClientSessionId();
 
       saveSession('active_game_session', null);
       if (typeof sessionStorage !== 'undefined') {
@@ -705,7 +722,7 @@ function AppContent() {
         }
       }
     };
-  }, [isAnonymous, userId]);
+  }, [isAnonymous, userId, sessionClaimed]);
 
   // Web-only: detect new Vercel deploys on focus/visibility without interrupting gameplay
   useEffect(() => {
@@ -1030,6 +1047,8 @@ function AppContent() {
     }
     setLoading(true);
     setStatusBanner(null);
+    setSessionClaimed(false);
+    getOrCreateClientSessionId(true);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
@@ -1037,7 +1056,7 @@ function AppContent() {
       });
       if (error) throw error;
       if (!data?.user) throw new Error(t('app.err.signinNoUser'));
-      await applyAuthenticatedUser(data.user, { claimSession: true, forceNewSession: true });
+      await applyAuthenticatedUser(data.user, { claimSession: true, forceNewSession: false });
       return { ok: true, email: data.user.email || cleanEmail };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -1057,6 +1076,8 @@ function AppContent() {
     }
     setLoading(true);
     setStatusBanner(null);
+    setSessionClaimed(false);
+    getOrCreateClientSessionId(true);
     try {
       const { data, error } = await supabase.auth.signUp({
         email: cleanEmail,
@@ -1071,7 +1092,7 @@ function AppContent() {
       if (data?.session && data?.user) {
         // Confirm email = OFF: the account is live immediately.
         await ensureProfile(data.user, cleanNickname);
-        await applyAuthenticatedUser(data.user, { claimSession: true, forceNewSession: true });
+        await applyAuthenticatedUser(data.user, { claimSession: true, forceNewSession: false });
         return { ok: true, email: data.user.email || cleanEmail };
       }
 
@@ -1091,6 +1112,8 @@ function AppContent() {
     }
     setLoading(true);
     try {
+      setSessionClaimed(false);
+      clearClientSessionId();
       await supabase.auth.signOut();
       setAuthenticatedEmail('');
       setIsAnonymous(true);
