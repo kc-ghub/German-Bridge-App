@@ -18,11 +18,13 @@
 * **Level Track:** `2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → J → Q → K → A`
 * **Starting State:** Both teams start at **Level `2`**.
 * **Must-Play Level `2`:**
-  * A team **must win a hand as Banker while on Level `2`** before it can advance past `2`.
+  * A team **must win a round as Banker while on Level `2`** before it can advance past `2`.
   * If Attackers take Banker while on Level `2`, they become Banker at **Level `2` (`+0` levels)** regardless of how many points they scored (`40–100`). Banker may switch back and forth at Level `2` until one team successfully defends as Banker at `2`.
 * **Must-Play Level `A` & Match Victory:**
   * Multi-level jumps cannot skip past `A` (e.g., jumping `+3` from `K` lands on `A`).
-  * To **win the match**, a team must start a hand on **Level `A`** and earn **`+1` or more levels** (after any Throw Fault penalties).
+  * **Attackers (`閒家`) can NEVER win the match:** If Attackers are at Level `A` (or reach `A`) and win the round (`>= 40` pts, or win the last trick to take Hostship), their level caps at `A` and they only capture **Hostship (`莊家`)**—the match continues.
+  * **Only the Defending Host (`莊家`) can win the match:** A team wins the overall match **if and only if** they **started the round already at Level `A`** as the Defending Host and **successfully defend** Hostship (`< 40` pts to Attackers and without losing Hostship).
+  * If a Defending Host starts a round below `A` (e.g., `J`, `Q`, or `K`) and advances to `A` during that round, their level caps at `A` and they must defend a subsequent round starting as Host on Level `A` to win.
 * **Floor Clamp:** Level drops can never go below **`2`**.
 
 ---
@@ -33,11 +35,11 @@
 * **12 cards** are dealt to each player in anti-clockwise rotation ($12 \times 4 = 48$ cards), leaving **6 cards** face-down in the center **Kitty (底牌)**.
 
 ### 3.2 Calling Trump (亮主) — First Flip is Final
-* **Case A — Open Banker (Hand 1 or immediately after a Zero-Point Revolution):**
+* **Case A — Open Banker (Round 1 or immediately after a Zero-Point Revolution):**
   * All 4 players may flip a Level Card matching **their own team's current level**.
-  * The **first player to flip** becomes the **Banker**, sets that card's suit as the **Trump Suit**, and sets the hand's active level (`handLevel`) to their team's level. The flipped card stays in their hand (revealed).
+  * The **first player to flip** becomes the **Banker**, sets that card's suit as the **Trump Suit**, and sets the round's active level (`handLevel`) to their team's level. The flipped card stays in their hand (revealed).
   * **No-Flip Kitty Fallback:** If nobody flips during dealing, the **Dealer becomes Banker** (`handLevel = dealerTeam.level`). The 6 kitty cards are revealed in order until a card matching `handLevel` appears (setting its suit as Trump); if none match, the **highest-rank non-Joker card's suit** in the kitty sets Trump (ties broken by first in kitty order).
-* **Case B — Established Banker (All normal subsequent hands):**
+* **Case B — Established Banker (All normal subsequent rounds):**
   * The Banker and `handLevel` (`bankerTeam.level`) are already fixed from the previous hand's result.
   * **All 4 players** may flip a card matching `handLevel` to set the **Trump Suit** (first flip is final; Banker does not change).
   * **No-Flip Kitty Fallback:** Reveal kitty cards in order searching for `handLevel`; if none match, use the highest non-Joker card's suit.
@@ -57,16 +59,16 @@
 7. **Other Side Suits:** `0` (cannot win)
 
 ### 4.2 Open-Banker Kitty Fallback Hierarchy (Inverted Banker Level)
-When an **Open Banker** hand resolves Trump via the **6-card Kitty** (nobody flipped in hand):
+When an **Open Banker** round resolves Trump via the **6-card Kitty** (nobody flipped in hand):
 * **Attackers' Level Card (`attackerTeam.level`)** sits at the **top of Trump** (immediately below Grey Joker, above Trump `A`).
 * **Banker's Level Card (`bankerTeam.level`)** sits at the **bottom of Trump** (even below `2` of Trump; Trump-suit variant beats off-suit variants).
-* If both teams share the same level (e.g., Hand 1 at `2`), **card ownership determines rank**: played by an Attacker = top trump; played by the Banker's team = bottom trump.
+* If both teams share the same level (e.g., Round 1 at `2`), **card ownership determines rank**: played by an Attacker = top trump; played by the Banker's team = bottom trump.
 
 ---
 
 ## 5. Zero-Point Revolution (革命)
 * After Banker and Trump are resolved—and **before** the Banker picks up the 6-card kitty—any **Attacker** (`Seat % 2 !== BankerSeat % 2`) holding **zero point cards** (no `5`, `10`, or `K`) may call **Revolution** (once per attacker per hand).
-* If their **partner agrees**, the hand immediately forfeits with no score change and redeals starting from the caller as an **Open Banker** hand.
+* If their **partner agrees**, the round immediately forfeits with no score change and redeals starting from the caller as an **Open Banker** round.
 
 ---
 
@@ -113,3 +115,11 @@ The Banker leads Trick 1. The winner of each trick leads the next until all hand
 | **80 – 85 pts** | Take Banker (`+3` levels) | Take Banker (`+2` levels) |
 | **90 – 95 pts** | Take Banker (`+4` levels) | Take Banker (`+3` levels) |
 | **100 pts** | Take Banker (`+5` levels) | Take Banker (`+4` levels) |
+
+---
+
+## 9. End-of-Round Flow & Ready Gate
+* **Automatic Calculation:** As soon as the final card of the final trick is played and resolved, the engine automatically computes captured points, the buried Kitty bonus (`摳底`), level updates, and Host rotation into the **Round Summary** screen (`HAND_COMPLETE`, or `MATCH_OVER` if won).
+* **Next-Round Gate (`config.requireAllReady`, default `true`):**
+  * **When `requireAllReady === true`:** All 4 players see a live readiness list (`✅` / `⏳`) and a **"Ready for Next Round"** button. Once all players click Ready, the next round deals automatically.
+  * **When `requireAllReady === false`:** Only the Host sees the **"Start Next Round"** button while other players wait for the Host.

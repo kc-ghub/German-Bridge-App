@@ -1,10 +1,10 @@
 {
   "expo": {
-    "name": "German Bridge",
+    "name": "40 Fun",
     "slug": "german-bridge-app",
     "version": "1.0.0",
-    "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
     "splash": {
       "resizeMode": "contain",
       "backgroundColor": "#111827"
@@ -14,8 +14,15 @@
     },
     "web": {
       "bundler": "metro",
-      "name": "German Bridge",
-      "themeColor": "#0f172a"
+      "name": "40 Fun",
+      "shortName": "40 Fun",
+      "display": "standalone",
+      "orientation": "any",
+      "startUrl": "/",
+      "scope": "/",
+      "backgroundColor": "#111827",
+      "themeColor": "#111827",
+      "favicon": "./public/icon-192.png"
     }
   }
 }

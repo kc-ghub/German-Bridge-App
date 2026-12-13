@@ -204,8 +204,15 @@ export function applyLevelDelta(teamState, delta, isDefending = false) {
     appliedDelta = targetIndex - levelIndex(before);
   } else if (delta > 0) {
     if (before === 'A') {
-      wonMatch = true;
-      appliedDelta = delta;
+      if (isDefending) {
+        wonMatch = true;
+        appliedDelta = delta;
+      } else {
+        // Attackers cannot win the match on Level A; they only capture Hostship at A.
+        level = 'A';
+        wonMatch = false;
+        appliedDelta = 0;
+      }
     } else if (before === '2' && !hasWonLevel2AsBanker && !isDefending) {
       // Must-play 2: attackers cannot leave 2 until it has been defended once.
       appliedDelta = 0;
@@ -385,6 +392,10 @@ export function createHandState(overrides = {}) {
   state.playedCards = overrides.playedCards || [];
   state.capturedPoints = overrides.capturedPoints || { A: 0, B: 0 };
   state.revolution = overrides.revolution || { usedSeats: [], pendingCallerSeat: null };
+  state.readyNextRoundPlayers = overrides.readyNextRoundPlayers || [];
+  if (state.startingHostLevel == null && state.bankerTeam) {
+    state.startingHostLevel = state.handLevel || state.teams[state.bankerTeam].level;
+  }
   return state;
 }
 
@@ -426,6 +437,7 @@ export function startHand(state, options = {}) {
   state.bankerSeat = bankerSeat;
   state.bankerTeam = bankerSeat ? teamOfSeat(bankerSeat) : null;
   state.handLevel = state.bankerTeam ? state.teams[state.bankerTeam].level : null;
+  state.startingHostLevel = state.handLevel;
   state.bankerLevel = state.handLevel;
   state.attackerLevel = state.bankerTeam
     ? state.teams[otherTeam(state.bankerTeam)].level
@@ -454,6 +466,7 @@ export function startHand(state, options = {}) {
   state.lastFault = null;
   state.scoreResult = null;
   state.nextHand = null;
+  state.readyNextRoundPlayers = [];
   state.version += 1;
   return state;
 }
@@ -533,6 +546,7 @@ export function flipTrump(state, seat, cardId) {
     state.bankerSeat = seat;
     state.bankerTeam = team;
     state.handLevel = requiredRank;
+    state.startingHostLevel = requiredRank;
     state.bankerLevel = requiredRank;
     state.attackerLevel = state.teams[otherTeam(team)].level;
     state.isKittyInvertedBanker = false;
@@ -612,6 +626,7 @@ export function resolveNoFlip(state) {
     state.bankerSeat = state.dealerSeat;
     state.bankerTeam = teamOfSeat(state.dealerSeat);
     state.handLevel = state.teams[state.bankerTeam].level;
+    state.startingHostLevel = state.handLevel;
     state.isKittyInvertedBanker = true;
   } else {
     state.isKittyInvertedBanker = false;
@@ -846,7 +861,10 @@ function resolveTrick(state) {
   state.trickLeaderSeat = winnerSeat;
   state.activeSeat = winnerSeat;
 
-  if (handsEmpty) state.phase = PHASES.SCORING;
+  if (handsEmpty) {
+    state.phase = PHASES.SCORING;
+    scoreHand(state);
+  }
 
   return winnerSeat;
 }
@@ -1046,6 +1064,7 @@ export function scoreHand(state, seat = null) {
   const band = computeScoreBand(totalPoints, wonLastTrick);
   const targetTeam = band.bankerStays ? bankerTeam : attackerTeam;
   const levelsBefore = { A: state.teams.A.level, B: state.teams.B.level };
+  const startingHostLevel = state.startingHostLevel ?? state.handLevel ?? levelsBefore[bankerTeam];
   const levelResult = applyLevelDelta(
     state.teams[targetTeam],
     band.delta,
@@ -1056,6 +1075,8 @@ export function scoreHand(state, seat = null) {
     level: levelResult.level,
     hasWonLevel2AsBanker: levelResult.hasWonLevel2AsBanker,
   };
+
+  const wonMatch = Boolean(band.bankerStays && startingHostLevel === 'A' && levelResult.wonMatch);
 
   const newBankerSeat = band.bankerStays
     ? state.bankerSeat
@@ -1074,8 +1095,8 @@ export function scoreHand(state, seat = null) {
     targetTeam,
     newBankerSeat,
     levels: { A: state.teams.A.level, B: state.teams.B.level },
-    wonMatch: levelResult.wonMatch,
-    matchWinner: levelResult.wonMatch ? targetTeam : null,
+    wonMatch,
+    matchWinner: wonMatch ? targetTeam : null,
   };
 
   state.handResults = [
@@ -1089,7 +1110,9 @@ export function scoreHand(state, seat = null) {
     },
   ];
 
-  if (levelResult.wonMatch) {
+  state.readyNextRoundPlayers = [];
+
+  if (wonMatch) {
     state.phase = PHASES.MATCH_OVER;
     state.matchWinner = targetTeam;
     state.nextHand = null;
@@ -1104,6 +1127,25 @@ export function scoreHand(state, seat = null) {
 
   state.version += 1;
   return state.scoreResult;
+}
+
+export function markReadyForNextRound(state, userId, { autoStart = true } = {}) {
+  ensurePhase(state, PHASES.HAND_COMPLETE);
+  if (!userId) throw fail('BAD_USER', 'userId required');
+  if (!Array.isArray(state.readyNextRoundPlayers)) {
+    state.readyNextRoundPlayers = [];
+  }
+  if (!state.readyNextRoundPlayers.includes(userId)) {
+    state.readyNextRoundPlayers = [...state.readyNextRoundPlayers, userId];
+  }
+  const totalPlayers = (Array.isArray(state.players) && state.players.length)
+    ? state.players.length
+    : 4;
+  if (autoStart && state.readyNextRoundPlayers.length >= totalPlayers) {
+    return startNextHand(state);
+  }
+  state.version += 1;
+  return state;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1161,6 +1203,7 @@ export const fortyScoresEngine = {
   playCards,
   computeScoreBand,
   scoreHand,
+  markReadyForNextRound,
   getAttackerTeam,
   isAttackerSeat,
   handPoints,

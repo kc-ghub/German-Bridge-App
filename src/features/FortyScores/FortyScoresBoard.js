@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View,
   Animated, Easing,
@@ -21,7 +21,7 @@ import {
   callRevolution,
   answerRevolution,
   playCards,
-  scoreHand,
+  markReadyForNextRound,
   startNextHand,
   dealNextCard,
   revealNextKittyCard,
@@ -30,6 +30,8 @@ import { soundManager } from '../../services/soundManager';
 import { getPause, isSeatPaused } from '../../core/gamePause.js';
 import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useTheme } from '../../theme/ThemeContext';
+import { FullscreenButton } from '../shared/FullscreenControl';
 
 const SUIT_SYMBOL = { S: '♠', H: '♥', D: '♦', C: '♣' };
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -40,6 +42,8 @@ export default function FortyScoresBoard({
   players: playersProp,
   loading,
   canSaveGame,
+  canTakeOverHost = false,
+  onTakeOverHost,
   isSoundMuted,
   setIsSoundMuted,
   onSaveGame,
@@ -50,6 +54,8 @@ export default function FortyScoresBoard({
   onExit,
 }) {
   const { t, language } = useLanguage();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const { width } = useWindowDimensions();
 
   const [selected, setSelected] = useState([]);
@@ -59,10 +65,9 @@ export default function FortyScoresBoard({
   const [userActionBusy, setUserActionBusy] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showExit, setShowExit] = useState(false);
-  const [showLastTrick, setShowLastTrick] = useState(false);
   const [showBuried, setShowBuried] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [historyTab, setHistoryTab] = useState('scoring');
+  const [historyTab, setHistoryTab] = useState('tricks');
   const [scoringRevealed, setScoringRevealed] = useState(true);
   const [flipPending, setFlipPending] = useState(false);
   const [dealNonce, setDealNonce] = useState(0);
@@ -120,6 +125,7 @@ export default function FortyScoresBoard({
   const prevDealt = useRef(0);
   const prevTurn = useRef(null);
   const prevLastTrickKey = useRef(null);
+  const revealedHandRef = useRef(null);
   const faultTimer = useRef(null);
   const autoNoFlipRef = useRef(false);
   const kittyFlash = useRef(new Animated.Value(1)).current;
@@ -165,8 +171,6 @@ export default function FortyScoresBoard({
     && pointsOfCards(myHand) === 0;
   const iAmPartnerOfCaller = pendingCaller != null && mySeat === partnerSeat(pendingCaller);
   const isMyTurn = phase === PHASES.PLAYING && mySeat != null && mySeat === nextToAct && !isMySeatPaused;
-  const scoreControllerSeat = gs.lastTrick?.winnerSeat ?? gs.trickLeaderSeat ?? null;
-  const canScoreHand = scoreControllerSeat == null || Number(mySeat) === Number(scoreControllerSeat);
   const buriedCount = phase === PHASES.BURYING && isBanker ? selected.length : 0;
   const buriedCards = gs.buriedCards || [];
   const buriedCardsCount = buriedCards.length;
@@ -466,18 +470,26 @@ export default function FortyScoresBoard({
     };
   }, [phase, gs.kittyRevealIndex, gs.kittyReveal?.cards?.length, gs.kittyRevealDone, kittyFlash]);
 
-  // Keep the final trick on the felt briefly before the scoring controls appear.
+  // Keep the final trick on the felt briefly once per hand before showing the summary.
   useEffect(() => {
-    if (phase !== PHASES.SCORING || !gs.lastTrick) {
+    if ((phase !== PHASES.HAND_COMPLETE && phase !== PHASES.MATCH_OVER) || !gsRef.current?.lastTrick) {
+      if (phase !== PHASES.HAND_COMPLETE && phase !== PHASES.MATCH_OVER) {
+        revealedHandRef.current = null;
+      }
       setScoringRevealed(true);
       return undefined;
     }
+    const key = `${phase}:${gs.handNumber || 0}`;
+    if (revealedHandRef.current === key) {
+      return undefined;
+    }
+    revealedHandRef.current = key;
     setScoringRevealed(false);
-    const cardsPerPlay = gs.lastTrick.plays?.[0]?.cards?.length || 1;
+    const cardsPerPlay = gsRef.current.lastTrick.plays?.[0]?.cards?.length || 1;
     const holdMs = Math.max(2000, 2000 + Math.max(0, cardsPerPlay - 1) * 750);
     const timer = setTimeout(() => setScoringRevealed(true), holdMs);
     return () => clearTimeout(timer);
-  }, [phase, gs.lastTrick]);
+  }, [phase, gs.handNumber]);
 
   useEffect(() => {
     if (played.length > 0) setHeldTrick(null);
@@ -639,14 +651,14 @@ export default function FortyScoresBoard({
     const cards = faultPreview && faultPreview.seat === seat
       ? faultPreview.attemptedCards
       : play.cards;
-    const isSouth = quadrant === 'south';
+    const isHorizontal = quadrant === 'south' || quadrant === 'north';
     return (
       <View
         style={styles.trickPlay}
         accessibilityLabel={`${playerName(seat)} played ${cards.map((c) => `${c.rank}${SUIT_SYMBOL[c.suit] || ''}`).join(', ')}`}
       >
-        <View style={isSouth ? styles.trickPlayRow : styles.trickPlayColumn}>
-          {cards.map((card, idx) => (isSouth
+        <View style={isHorizontal ? styles.trickPlayRow : styles.trickPlayColumn}>
+          {cards.map((card, idx) => (isHorizontal
             ? renderCard(card, { fan: true, index: idx })
             : renderCard(card, { stacked: true, index: idx })))}
         </View>
@@ -881,48 +893,29 @@ export default function FortyScoresBoard({
       );
     }
 
-    if (phase === PHASES.SCORING) {
-      if (!scoringRevealed && gs.lastTrick) {
-        return (
-          <View>
-            <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
-            <View style={styles.trickStage}>
-              <View style={[styles.trickAnchor, styles.anchorNorth]}>
-                {trickPlayView('north', gs.lastTrick.plays)}
-              </View>
-              <View style={[styles.trickAnchor, styles.anchorWest]}>
-                {trickPlayView('west', gs.lastTrick.plays)}
-              </View>
-              <View style={[styles.trickAnchor, styles.anchorEast]}>
-                {trickPlayView('east', gs.lastTrick.plays)}
-              </View>
-              <View style={[styles.trickAnchor, styles.anchorSouth]}>
-                {trickPlayView('south', gs.lastTrick.plays)}
-              </View>
-              <View style={styles.tableNoticeSlot} pointerEvents="none">
-                <Text style={styles.trickWonBanner}>
-                  {t('board.trickWon', { name: playerName(gs.lastTrick.winnerSeat) })}
-                </Text>
-              </View>
-            </View>
-          </View>
-        );
-      }
+    if ((phase === PHASES.HAND_COMPLETE || phase === PHASES.MATCH_OVER) && !scoringRevealed && gs.lastTrick) {
       return (
         <View>
-          <Text style={styles.centerTitle}>{t('board.phase.scoring')}</Text>
-          <Text style={styles.centerHint}>
-            {t('board.captured')}: {gs.capturedPoints?.[attackerTeam] ?? 0}
-          </Text>
-          {canScoreHand ? (
-            <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => scoreHand(s, mySeat))}>
-              <Text style={styles.primaryText}>{t('board.scoreHand')}</Text>
-            </TouchableOpacity>
-          ) : (
-            <Text style={styles.centerHint}>
-              {t('board.waitingScore', { name: playerName(scoreControllerSeat) })}
-            </Text>
-          )}
+          <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
+          <View style={styles.trickStage}>
+            <View style={[styles.trickAnchor, styles.anchorNorth]}>
+              {trickPlayView('north', gs.lastTrick.plays)}
+            </View>
+            <View style={[styles.trickAnchor, styles.anchorWest]}>
+              {trickPlayView('west', gs.lastTrick.plays)}
+            </View>
+            <View style={[styles.trickAnchor, styles.anchorEast]}>
+              {trickPlayView('east', gs.lastTrick.plays)}
+            </View>
+            <View style={[styles.trickAnchor, styles.anchorSouth]}>
+              {trickPlayView('south', gs.lastTrick.plays)}
+            </View>
+            <View style={styles.tableNoticeSlot} pointerEvents="none">
+              <Text style={styles.trickWonBanner}>
+                {t('board.trickWon', { name: playerName(gs.lastTrick.winnerSeat) })}
+              </Text>
+            </View>
+          </View>
         </View>
       );
     }
@@ -930,6 +923,11 @@ export default function FortyScoresBoard({
     if (phase === PHASES.HAND_COMPLETE) {
       const result = gs.scoreResult;
       const stayed = Boolean(result) && result.newBankerSeat === gs.bankerSeat;
+      const requireAllReady = gs.config?.requireAllReady !== false;
+      const readyPlayers = Array.isArray(gs.readyNextRoundPlayers) ? gs.readyNextRoundPlayers : [];
+      const isMeReady = Boolean(userId && readyPlayers.includes(userId));
+      const sortedRoster = [...players].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
+
       return (
         <View>
           <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
@@ -952,11 +950,40 @@ export default function FortyScoresBoard({
               </Text>
             </>
           ) : null}
-          {(isHost || isBanker) ? (
-            <TouchableOpacity style={[styles.primary, isMySeatPaused && styles.disabled]} disabled={isMySeatPaused} onPress={() => commit((s) => startNextHand(s))}>
+
+          {requireAllReady ? (
+            <View style={styles.readyGateBox}>
+              <View style={styles.readyRoster}>
+                {sortedRoster.map((p) => {
+                  const ready = readyPlayers.includes(p.user_id);
+                  return (
+                    <Text key={p.user_id} style={[styles.readyPlayerChip, ready && styles.readyPlayerChipOn]}>
+                      {ready ? '✅' : '⏳'} {p.nickname || t('app.player')}
+                    </Text>
+                  );
+                })}
+              </View>
+              <TouchableOpacity
+                style={[styles.primary, (isMeReady || isMySeatPaused || userActionBusy) && styles.disabled]}
+                disabled={isMeReady || isMySeatPaused || userActionBusy}
+                onPress={() => commit((s) => markReadyForNextRound(s, userId, { autoStart: true }))}
+              >
+                <Text style={styles.primaryText}>
+                  {isMeReady ? t('board.readyWaitingOthers') : t('board.readyNextRound')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : isHost ? (
+            <TouchableOpacity
+              style={[styles.primary, isMySeatPaused && styles.disabled]}
+              disabled={isMySeatPaused}
+              onPress={() => commit((s) => startNextHand(s))}
+            >
               <Text style={styles.primaryText}>{t('board.nextHand')}</Text>
             </TouchableOpacity>
-          ) : null}
+          ) : (
+            <Text style={styles.centerHint}>{t('board.waitingHostNext')}</Text>
+          )}
         </View>
       );
     }
@@ -1053,6 +1080,7 @@ export default function FortyScoresBoard({
           </View>
           <View style={styles.hudRowActions}>
             <LanguageSwitcher compact />
+            <FullscreenButton compact />
             <TouchableOpacity
               style={styles.hudButton}
               onPress={() => setIsSoundMuted?.((prev) => !prev)}
@@ -1062,7 +1090,13 @@ export default function FortyScoresBoard({
           </View>
         </View>
         <View style={styles.hudRow2}>
-          <TouchableOpacity style={styles.hudButton} onPress={() => setShowHistory(true)}>
+          <TouchableOpacity
+            style={styles.hudButton}
+            onPress={() => {
+              setHistoryTab('tricks');
+              setShowHistory(true);
+            }}
+          >
             <Text style={styles.hudButtonText}>{t('board.historyButton')}</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -1080,9 +1114,6 @@ export default function FortyScoresBoard({
               </Text>
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity style={styles.hudButton} onPress={() => setShowLastTrick(true)}>
-            <Text style={styles.hudButtonText}>{t('board.lastTrickButton')}</Text>
-          </TouchableOpacity>
           {isHost ? (
             <TouchableOpacity
               style={[styles.hudButton, !canSaveGame && styles.disabled]}
@@ -1097,6 +1128,21 @@ export default function FortyScoresBoard({
           </TouchableOpacity>
         </View>
       </View>
+
+      {canTakeOverHost ? (
+        <View style={styles.takeOverBanner}>
+          <Text style={styles.takeOverText}>{t('host.offlineTitle')}</Text>
+          <TouchableOpacity
+            style={[styles.takeOverBtn, loading && styles.disabled]}
+            disabled={loading}
+            onPress={() => onTakeOverHost && onTakeOverHost()}
+          >
+            <Text style={styles.takeOverBtnText}>
+              {loading ? t('host.takingOver') : t('host.takeOverBtn')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {saveNotice ? <Text style={styles.notice}>{saveNotice}</Text> : null}
       {errorText ? <Text style={styles.error}>{errorText}</Text> : null}
@@ -1161,44 +1207,14 @@ export default function FortyScoresBoard({
             <Text style={styles.modalTitle}>{t('board.rules')}</Text>
             <ScrollView style={styles.rulesScroll}>
               {[1, 2, 3, 4, 5, 6].map((n) => (
-                <Text key={n} style={styles.ruleLine}>• {t(`board.rules.l${n}`)}</Text>
+                <View key={n} style={styles.guideCard}>
+                  <Text style={styles.guideTitle}>{t(`board.guide.s${n}Title`)}</Text>
+                  <Text style={styles.guideBody}>{t(`board.guide.s${n}Body`)}</Text>
+                </View>
               ))}
             </ScrollView>
             <TouchableOpacity style={styles.secondary} onPress={() => setShowRules(false)}>
               <Text style={styles.secondaryText}>{t('app.cancel')}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
-
-      <Modal visible={showLastTrick} transparent animationType="fade" onRequestClose={() => setShowLastTrick(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('board.lastTrickTitle')}</Text>
-            {lastTrick ? (
-              <ScrollView style={styles.rulesScroll}>
-                <Text style={styles.lastTrickWinner}>
-                  {t('board.trickWon', { name: playerName(lastTrick.winnerSeat) })}
-                </Text>
-                <Text style={styles.trickPointsPill}>
-                  {t('board.trickPoints', { points: lastTrick.points })}
-                </Text>
-                <View style={styles.lastTrickList}>
-                  {(lastTrick.plays || []).map((play, index) => (
-                    <View key={`last-${play.seat}-${index}`} style={styles.lastTrickRow}>
-                      <Text style={styles.lastTrickSeat}>{playerName(play.seat)}</Text>
-                      <View style={styles.trickCards}>
-                        {play.cards.map((card) => renderCard(card))}
-                      </View>
-                    </View>
-                  ))}
-                </View>
-              </ScrollView>
-            ) : (
-              <Text style={styles.centerHint}>{t('board.noLastTrick')}</Text>
-            )}
-            <TouchableOpacity style={styles.secondary} onPress={() => setShowLastTrick(false)}>
-              <Text style={styles.secondaryText}>{t('board.close')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1289,6 +1305,14 @@ export default function FortyScoresBoard({
 
             <View style={styles.historyTabs}>
               <TouchableOpacity
+                style={[styles.historyTab, historyTab === 'tricks' && styles.historyTabActive]}
+                onPress={() => setHistoryTab('tricks')}
+              >
+                <Text style={[styles.historyTabText, historyTab === 'tricks' && styles.historyTabTextActive]}>
+                  {t('board.lastTrickTitle')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
                 style={[styles.historyTab, historyTab === 'scoring' && styles.historyTabActive]}
                 onPress={() => setHistoryTab('scoring')}
               >
@@ -1296,85 +1320,70 @@ export default function FortyScoresBoard({
                   {t('board.historyScoringTab')}
                 </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.historyTab, historyTab === 'tricks' && styles.historyTabActive]}
-                onPress={() => setHistoryTab('tricks')}
-              >
-                <Text style={[styles.historyTabText, historyTab === 'tricks' && styles.historyTabTextActive]}>
-                  {t('board.historyTricksTab')}
-                </Text>
-              </TouchableOpacity>
             </View>
 
-            {historyTab === 'scoring' ? (
-              (gs.handResults || []).length > 0 ? (
-                <ScrollView style={styles.historyScroll}>
-                  {[...(gs.handResults || [])].reverse().map((hand) => (
-                    <View key={`hand-${hand.handNumber}`} style={styles.historyRow}>
-                      <View style={styles.historyHeader}>
-                        <Text style={styles.historyTrick}>
-                          {t('board.historyHandRow', { hand: hand.handNumber })}
-                        </Text>
-                        <Text style={styles.historyPoints}>
-                          {t('board.pts', { points: hand.totalPoints })}
-                        </Text>
-                      </View>
-                      <Text style={styles.historyWinner}>
-                        {t('board.historyHandSummary', {
-                          captured: hand.capturedPoints,
-                          bonus: hand.buriedBonus,
-                        })}
-                      </Text>
-                      <Text style={styles.historyRunning}>
-                        {t('board.historyLevels', {
-                          aBefore: hand.levelsBefore?.A || '—',
-                          aAfter: hand.levelsAfter?.A || '—',
-                          bBefore: hand.levelsBefore?.B || '—',
-                          bAfter: hand.levelsAfter?.B || '—',
-                        })}
-                      </Text>
-                      <Text style={styles.historyPlay}>
-                        {t(hand.bankerStays ? 'board.historyBankerStays' : 'board.historyAttackersTake', {
-                          seat: hand.bankerSeat,
-                        })}
-                      </Text>
+            {historyTab === 'tricks' ? (
+              (() => {
+                const latestTrick = lastTrick || (gs.trickHistory || [])[(gs.trickHistory || []).length - 1] || null;
+                return latestTrick ? (
+                  <ScrollView style={styles.historyScroll}>
+                    <Text style={styles.lastTrickWinner}>
+                      {t('board.trickWon', { name: playerName(latestTrick.winnerSeat) })}
+                    </Text>
+                    <Text style={styles.trickPointsPill}>
+                      {t('board.trickPoints', { points: latestTrick.points })}
+                    </Text>
+                    <View style={styles.lastTrickList}>
+                      {(latestTrick.plays || []).map((play, index) => (
+                        <View key={`last-${play.seat}-${index}`} style={styles.lastTrickRow}>
+                          <Text style={styles.lastTrickSeat}>{playerName(play.seat)}</Text>
+                          <View style={styles.trickCards}>
+                            {play.cards.map((card) => renderCard(card))}
+                          </View>
+                        </View>
+                      ))}
                     </View>
-                  ))}
-                </ScrollView>
-              ) : (
-                <Text style={styles.centerHint}>{t('board.historyScoringEmpty')}</Text>
-              )
-            ) : (gs.trickHistory || []).length > 0 ? (
+                  </ScrollView>
+                ) : (
+                  <Text style={styles.centerHint}>{t('board.noLastTrick')}</Text>
+                );
+              })()
+            ) : (gs.handResults || []).length > 0 ? (
               <ScrollView style={styles.historyScroll}>
-                {gs.trickHistory.map((trick) => (
-                  <View key={trick.trickNumber} style={styles.historyRow}>
+                {[...(gs.handResults || [])].reverse().map((hand) => (
+                  <View key={`hand-${hand.handNumber}`} style={styles.historyRow}>
                     <View style={styles.historyHeader}>
                       <Text style={styles.historyTrick}>
-                        {t('board.historyTrickRow', { trick: trick.trickNumber })}
+                        {t('board.historyHandRow', { hand: hand.handNumber })}
                       </Text>
                       <Text style={styles.historyPoints}>
-                        {t('board.pts', { points: trick.points })}
+                        {t('board.pts', { points: hand.totalPoints })}
                       </Text>
                     </View>
                     <Text style={styles.historyWinner}>
-                      {playerName(trick.winnerSeat)} · {t(trick.winnerTeam === 'A' ? 'board.teamA' : 'board.teamB')}
+                      {t('board.historyHandSummary', {
+                        captured: hand.capturedPoints,
+                        bonus: hand.buriedBonus,
+                      })}
                     </Text>
                     <Text style={styles.historyRunning}>
-                      {t('board.historyRunning', { points: trick.attackerTotalAfter })}
+                      {t('board.historyLevels', {
+                        aBefore: hand.levelsBefore?.A || '—',
+                        aAfter: hand.levelsAfter?.A || '—',
+                        bBefore: hand.levelsBefore?.B || '—',
+                        bAfter: hand.levelsAfter?.B || '—',
+                      })}
                     </Text>
-                    {(trick.plays || []).map((play, idx) => (
-                      <Text
-                        key={`${trick.trickNumber}-${play.seat}-${idx}`}
-                        style={styles.historyPlay}
-                      >
-                        {playerName(play.seat)}: {play.cards.map(historyCardLabel).join(', ')}
-                      </Text>
-                    ))}
+                    <Text style={styles.historyPlay}>
+                      {t(hand.bankerStays ? 'board.historyBankerStays' : 'board.historyAttackersTake', {
+                        seat: hand.bankerSeat,
+                      })}
+                    </Text>
                   </View>
                 ))}
               </ScrollView>
             ) : (
-              <Text style={styles.centerHint}>{t('board.historyEmpty')}</Text>
+              <Text style={styles.centerHint}>{t('board.historyScoringEmpty')}</Text>
             )}
 
             <TouchableOpacity style={styles.secondary} onPress={() => setShowHistory(false)}>
@@ -1413,19 +1422,19 @@ export default function FortyScoresBoard({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme) => StyleSheet.create({
   board: {
-    backgroundColor: '#ffffff', borderRadius: 22, padding: 12, width: '100%',
-    maxWidth: 480, alignSelf: 'center', borderWidth: 2, borderColor: '#38bdf8',
+    backgroundColor: theme.card, borderRadius: 22, padding: 12, width: '100%',
+    maxWidth: 480, alignSelf: 'center', borderWidth: 2, borderColor: theme.cardBorder,
   },
   hud: {
-    flexDirection: 'column', backgroundColor: '#f0f9ff',
-    borderRadius: 12, borderWidth: 1.5, borderColor: '#bae6fd',
+    flexDirection: 'column', backgroundColor: theme.surface,
+    borderRadius: 12, borderWidth: 1.5, borderColor: theme.surfaceBorder,
     padding: 10, marginBottom: 8, gap: 6,
   },
   hudInfo: { flex: 1 },
-  hudTitle: { color: '#0f172a', fontSize: 14, fontWeight: '800' },
-  hudAttackerPoints: { color: '#c2410c', fontSize: 16, fontWeight: '900', marginTop: 4 },
+  hudTitle: { color: theme.text, fontSize: 14, fontWeight: '800' },
+  hudAttackerPoints: { color: theme.warnText, fontSize: 16, fontWeight: '900', marginTop: 4 },
   hudRow: {
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'center', gap: 6,
@@ -1437,27 +1446,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end',
   },
   hudButton: {
-    backgroundColor: '#ffffff', borderWidth: 1, borderColor: '#7dd3fc',
+    backgroundColor: theme.hudButton, borderWidth: 1, borderColor: theme.hudButtonBorder,
     borderRadius: 8, paddingHorizontal: 8, paddingVertical: 5,
   },
-  hudButtonText: { color: '#0369a1', fontSize: 11, fontWeight: '700' },
-  notice: { color: '#15803d', fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
-  error: { color: '#dc2626', fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  hudButtonText: { color: theme.hudButtonText, fontSize: 11, fontWeight: '700' },
+  notice: { color: theme.hostBtn, fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
+  error: { color: theme.dangerText, fontSize: 12, fontWeight: '700', textAlign: 'center', marginBottom: 6 },
   table: {
-    position: 'relative', overflow: 'hidden', backgroundColor: '#dcfce7', borderRadius: 18,
-    borderWidth: 2, borderColor: '#22c55e', padding: 8,
+    position: 'relative', overflow: 'hidden', backgroundColor: theme.feltBg, borderRadius: 18,
+    borderWidth: 2, borderColor: theme.feltBorder, padding: 8,
   },
   topRow: {
     flexDirection: 'row', justifyContent: 'space-between',
     alignItems: 'stretch', gap: 6, marginBottom: 6,
   },
   turnCard: {
-    width: 88, minHeight: 82, backgroundColor: '#fff7ed',
-    borderWidth: 1.5, borderColor: '#fb923c', borderRadius: 10, padding: 6,
+    width: 88, minHeight: 82, backgroundColor: theme.heroBg,
+    borderWidth: 1.5, borderColor: theme.heroBorder, borderRadius: 10, padding: 6,
     justifyContent: 'center', alignItems: 'center',
   },
   turnCardText: {
-    color: '#9a3412', fontSize: 11, fontWeight: '800',
+    color: theme.heroSub, fontSize: 11, fontWeight: '800',
     lineHeight: 15, textAlign: 'center',
   },
   northSlot: { flex: 1, justifyContent: 'center', alignItems: 'center' },
@@ -1487,9 +1496,9 @@ const styles = StyleSheet.create({
     elevation: 10,
   },
   floatingAction: {
-    backgroundColor: '#f97316',
+    backgroundColor: theme.primaryBtn,
     borderWidth: 1.5,
-    borderColor: '#c2410c',
+    borderColor: theme.primaryBorder,
     borderRadius: 12,
     paddingVertical: 10,
     paddingHorizontal: 22,
@@ -1499,65 +1508,65 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.3,
     shadowRadius: 5,
     elevation: 8,
   },
   middleRow: { flexDirection: 'row', alignItems: 'stretch', gap: 6 },
   sidePod: { justifyContent: 'center' },
   center: {
-    flex: 1, backgroundColor: 'rgba(255,255,255,0.88)', borderRadius: 12,
-    borderWidth: 1, borderColor: '#bae6fd',
+    flex: 1, backgroundColor: theme.centerBg, borderRadius: 12,
+    borderWidth: 1, borderColor: theme.surfaceBorder,
     padding: 8, justifyContent: 'center', height: 250, minHeight: 250,
   },
   pod: {
-    width: 76, minHeight: 58, backgroundColor: '#ffffff', borderRadius: 10, borderWidth: 1.5,
-    borderColor: '#bae6fd', padding: 5, alignItems: 'center',
+    width: 76, minHeight: 58, backgroundColor: theme.surface, borderRadius: 10, borderWidth: 1.5,
+    borderColor: theme.surfaceBorder, padding: 5, alignItems: 'center',
   },
-  podActive: { borderColor: '#f97316', backgroundColor: '#fff7ed' },
-  podTeam: { color: '#0284c7', fontSize: 9, fontWeight: '800' },
-  podName: { color: '#0f172a', fontSize: 11, fontWeight: '700', marginTop: 2 },
-  podLevel: { color: '#475569', fontSize: 8.5, fontWeight: '700', marginTop: 1 },
-  crown: { color: '#d97706', fontSize: 10, fontWeight: '800', marginTop: 2 },
-  centerTitle: { color: '#0f172a', fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
-  centerHint: { color: '#334155', fontSize: 11, textAlign: 'center', marginTop: 3 },
-  dealProgress: { color: '#c2410c', fontSize: 18, fontWeight: '900', textAlign: 'center' },
-  countdown: { color: '#c2410c', fontSize: 12, fontWeight: '800', textAlign: 'center', marginTop: 2 },
+  podActive: { borderColor: theme.podActiveBorder, backgroundColor: theme.podActiveBg },
+  podTeam: { color: theme.accent, fontSize: 9, fontWeight: '800' },
+  podName: { color: theme.text, fontSize: 11, fontWeight: '700', marginTop: 2 },
+  podLevel: { color: theme.mutedText, fontSize: 8.5, fontWeight: '700', marginTop: 1 },
+  crown: { color: theme.warnText, fontSize: 10, fontWeight: '800', marginTop: 2 },
+  centerTitle: { color: theme.text, fontSize: 14, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  centerHint: { color: theme.subtleText, fontSize: 11, textAlign: 'center', marginTop: 3 },
+  dealProgress: { color: theme.warnText, fontSize: 18, fontWeight: '900', textAlign: 'center' },
+  countdown: { color: theme.warnText, fontSize: 12, fontWeight: '800', textAlign: 'center', marginTop: 2 },
   trumpDeclared: {
-    color: '#92400e', backgroundColor: '#fef3c7',
-    borderWidth: 1, borderColor: '#f59e0b', borderRadius: 8,
+    color: theme.warnPillText, backgroundColor: theme.podPausedBg,
+    borderWidth: 1, borderColor: theme.podPausedBorder, borderRadius: 8,
     paddingVertical: 6, paddingHorizontal: 8, fontSize: 11,
     fontWeight: '800', textAlign: 'center', marginTop: 6,
   },
   row: { flexDirection: 'row', gap: 8, justifyContent: 'center', marginTop: 8, flexWrap: 'wrap' },
-  primary: { backgroundColor: '#22c55e', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center' },
+  primary: { backgroundColor: theme.hostBtn, borderRadius: 10, paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center' },
   primaryText: { color: '#ffffff', fontSize: 12, fontWeight: '800' },
   secondary: {
-    backgroundColor: '#f0f9ff', borderWidth: 1.5, borderColor: '#0284c7', borderRadius: 10,
+    backgroundColor: theme.secondaryBtn, borderWidth: 1.5, borderColor: theme.secondaryBorder, borderRadius: 10,
     paddingVertical: 9, paddingHorizontal: 12, alignItems: 'center', marginTop: 6,
   },
-  secondaryText: { color: '#0369a1', fontSize: 12, fontWeight: '800' },
+  secondaryText: { color: theme.secondaryText, fontSize: 12, fontWeight: '800' },
   danger: {
-    backgroundColor: '#fef2f2', borderWidth: 1.5, borderColor: '#fca5a5', borderRadius: 10,
+    backgroundColor: theme.dangerBg, borderWidth: 1.5, borderColor: theme.dangerBorder, borderRadius: 10,
     paddingVertical: 9, paddingHorizontal: 12, alignItems: 'center', marginTop: 6,
   },
-  dangerText: { color: '#dc2626', fontSize: 12, fontWeight: '800' },
+  dangerText: { color: theme.dangerText, fontSize: 12, fontWeight: '800' },
   disabled: { opacity: 0.45 },
   faultBanner: {
-    backgroundColor: '#fef2f2', color: '#b91c1c', borderWidth: 1, borderColor: '#fca5a5', fontSize: 11, fontWeight: '700',
+    backgroundColor: theme.dangerBg, color: theme.dangerText, borderWidth: 1, borderColor: theme.dangerBorder, fontSize: 11, fontWeight: '700',
     padding: 6, borderRadius: 6, marginTop: 4, textAlign: 'center',
   },
   trickWonBanner: {
-    color: '#15803d', fontSize: 12, fontWeight: '800', textAlign: 'center', marginBottom: 4,
+    color: theme.warnPillText, fontSize: 12, fontWeight: '800', textAlign: 'center', marginBottom: 4,
   },
   trickPointsPill: {
-    alignSelf: 'center', marginTop: 4, backgroundColor: '#fef3c7',
-    borderWidth: 1, borderColor: '#f59e0b', borderRadius: 999,
-    paddingHorizontal: 10, paddingVertical: 2, color: '#92400e',
+    alignSelf: 'center', marginTop: 4, backgroundColor: theme.podPausedBg,
+    borderWidth: 1, borderColor: theme.podPausedBorder, borderRadius: 999,
+    paddingHorizontal: 10, paddingVertical: 2, color: theme.warnPillText,
     fontSize: 10, fontWeight: '800', textAlign: 'center',
   },
   selectionPill: {
-    alignSelf: 'center', marginTop: 6, color: '#0284c7',
+    alignSelf: 'center', marginTop: 6, color: theme.accent,
     fontSize: 11, fontWeight: '800', textAlign: 'center',
   },
   selectionSlot: {
@@ -1565,10 +1574,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  selectionInvalid: { color: '#dc2626' },
+  selectionInvalid: { color: theme.dangerText },
   trickRow: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 6 },
   trickGroup: { alignItems: 'center' },
-  trickSeat: { color: '#334155', fontSize: 9, fontWeight: '700', marginBottom: 2 },
+  trickSeat: { color: theme.subtleText, fontSize: 9, fontWeight: '700', marginBottom: 2 },
   trickStage: { position: 'relative', width: '100%', height: 196 },
   trickAnchor: { position: 'absolute', zIndex: 10 },
   anchorNorth: { top: 0, left: 0, right: 0, alignItems: 'center' },
@@ -1588,8 +1597,8 @@ const styles = StyleSheet.create({
   trickPlay: { alignItems: 'center' },
   trickPlayRow: { flexDirection: 'row' },
   trickPlayColumn: { alignItems: 'center' },
-  podPaused: { borderColor: '#f59e0b', backgroundColor: '#fef3c7' },
-  podPausedText: { color: '#b45309', fontSize: 9, fontWeight: '800', marginTop: 2 },
+  podPaused: { borderColor: '#f59e0b', backgroundColor: '#422006' },
+  podPausedText: { color: '#fbbf24', fontSize: 9, fontWeight: '800', marginTop: 2 },
   pauseButtonActive: { borderColor: '#f59e0b' },
   kittyRevealRow: {
     flexDirection: 'row', justifyContent: 'center', alignItems: 'center',
@@ -1597,16 +1606,16 @@ const styles = StyleSheet.create({
   },
   kittyRevealCard: { borderRadius: 8, padding: 2, borderWidth: 2, borderColor: 'transparent' },
   kittyRevealDeciding: {
-    borderColor: '#f59e0b',
-    backgroundColor: '#fef3c7',
-    shadowColor: '#f59e0b',
+    borderColor: '#fbbf24',
+    backgroundColor: 'rgba(251,191,36,0.2)',
+    shadowColor: '#fbbf24',
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.5,
+    shadowOpacity: 0.7,
     shadowRadius: 8,
     elevation: 8,
   },
   kittyRevealSuit: {
-    color: '#92400e', fontSize: 13, fontWeight: '800',
+    color: theme.warnPillText, fontSize: 13, fontWeight: '800',
     textAlign: 'center', marginTop: 10,
   },
   trickCards: { flexDirection: 'row', gap: 2 },
@@ -1623,30 +1632,30 @@ const styles = StyleSheet.create({
   quadrantPlay: { alignItems: 'center' },
   historyScroll: { maxHeight: 360 },
   historyTabs: {
-    flexDirection: 'row', backgroundColor: '#e0f2fe', borderRadius: 10,
-    padding: 3, marginBottom: 8, gap: 3,
+    flexDirection: 'row', backgroundColor: theme.tabTrack, borderRadius: 10,
+    padding: 3, marginBottom: 8, gap: 3, borderWidth: 1, borderColor: theme.tabTrackBorder,
   },
   historyTab: { flex: 1, paddingVertical: 7, alignItems: 'center', borderRadius: 8 },
-  historyTabActive: { backgroundColor: '#0284c7' },
-  historyTabText: { color: '#0369a1', fontSize: 11, fontWeight: '800' },
+  historyTabActive: { backgroundColor: theme.tabActive },
+  historyTabText: { color: theme.tabInactiveText, fontSize: 11, fontWeight: '800' },
   historyTabTextActive: { color: '#ffffff' },
   historyRow: {
-    borderTopWidth: 1, borderTopColor: '#e0f2fe', paddingVertical: 6,
+    borderTopWidth: 1, borderTopColor: theme.divider, paddingVertical: 6,
   },
   historyHeader: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
   },
-  historyTrick: { color: '#0284c7', fontSize: 11, fontWeight: '800' },
-  historyPoints: { color: '#c2410c', fontSize: 11, fontWeight: '800' },
-  historyWinner: { color: '#0f172a', fontSize: 11, fontWeight: '700', marginTop: 2 },
-  historyRunning: { color: '#475569', fontSize: 10, marginTop: 1 },
-  historyPlay: { color: '#334155', fontSize: 10, marginTop: 1 },
-  buriedTitle: { color: '#0f172a', fontSize: 10, fontWeight: '800', marginBottom: 4 },
-  buriedTotal: { color: '#c2410c', fontSize: 10, fontWeight: '800', marginTop: 4 },
-  bonusWon: { color: '#15803d', fontSize: 10, fontWeight: '800', marginTop: 2, textAlign: 'center' },
-  bonusLost: { color: '#dc2626', fontSize: 10, fontWeight: '700', marginTop: 2, textAlign: 'center' },
+  historyTrick: { color: theme.accent, fontSize: 11, fontWeight: '800' },
+  historyPoints: { color: theme.warnText, fontSize: 11, fontWeight: '800' },
+  historyWinner: { color: theme.text, fontSize: 11, fontWeight: '700', marginTop: 2 },
+  historyRunning: { color: theme.mutedText, fontSize: 10, marginTop: 1 },
+  historyPlay: { color: theme.subtleText, fontSize: 10, marginTop: 1 },
+  buriedTitle: { color: theme.text, fontSize: 10, fontWeight: '800', marginBottom: 4 },
+  buriedTotal: { color: theme.warnText, fontSize: 10, fontWeight: '800', marginTop: 4 },
+  bonusWon: { color: theme.hostBtn, fontSize: 10, fontWeight: '800', marginTop: 2, textAlign: 'center' },
+  bonusLost: { color: theme.dangerText, fontSize: 10, fontWeight: '700', marginTop: 2, textAlign: 'center' },
   handSection: { marginTop: 10 },
-  handTitle: { color: '#0f172a', fontSize: 12, fontWeight: '800', marginBottom: 6 },
+  handTitle: { color: theme.text, fontSize: 12, fontWeight: '800', marginBottom: 6 },
   handRow: {
     flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end',
     paddingTop: 18, paddingHorizontal: 4, minHeight: 108,
@@ -1701,24 +1710,95 @@ const styles = StyleSheet.create({
   exitRow: { alignItems: 'flex-end', marginTop: 8 },
   exitPill: {
     paddingVertical: 5, paddingHorizontal: 10, borderRadius: 999,
-    borderWidth: 1, borderColor: '#fca5a5', backgroundColor: '#fef2f2',
+    borderWidth: 1, borderColor: theme.dangerBorder, backgroundColor: theme.dangerBg,
   },
-  exitPillText: { color: '#dc2626', fontSize: 10, fontWeight: '700' },
+  exitPillText: { color: theme.dangerText, fontSize: 10, fontWeight: '700' },
   modalOverlay: {
-    flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center',
+    flex: 1, backgroundColor: theme.overlay, justifyContent: 'center',
     alignItems: 'center', padding: 20,
   },
   modalCard: {
-    backgroundColor: '#ffffff', borderRadius: 18, padding: 18, width: '100%',
-    maxWidth: 420, borderWidth: 2, borderColor: '#38bdf8',
+    backgroundColor: theme.card, borderRadius: 18, padding: 18, width: '100%',
+    maxWidth: 420, borderWidth: 2, borderColor: theme.cardBorder,
   },
-  modalTitle: { color: '#0f172a', fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
-  modalBody: { color: '#334155', fontSize: 13, textAlign: 'center', marginBottom: 12 },
-  rulesScroll: { maxHeight: 340 },
-  ruleLine: { color: '#334155', fontSize: 12, lineHeight: 20 },
-  lastTrickWinner: { color: '#b45309', fontSize: 13, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  modalTitle: { color: theme.text, fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
+  modalBody: { color: theme.subtleText, fontSize: 13, textAlign: 'center', marginBottom: 12 },
+  rulesScroll: { maxHeight: 380 },
+  ruleLine: { color: theme.subtleText, fontSize: 12, lineHeight: 20 },
+  readyGateBox: { marginTop: 8, gap: 8, alignItems: 'center' },
+  readyRoster: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  readyPlayerChip: {
+    color: theme.subtleText,
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.surfaceBorder,
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  readyPlayerChipOn: {
+    color: theme.successText,
+    backgroundColor: theme.successBg,
+    borderColor: theme.successBorder,
+  },
+  guideCard: {
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.surfaceBorder,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 8,
+  },
+  guideTitle: {
+    color: theme.accent,
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+  guideBody: {
+    color: theme.subtleText,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  lastTrickWinner: { color: theme.warnText, fontSize: 13, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
   lastTrickList: { marginTop: 8 },
   lastTrickRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
-  lastTrickSeat: { color: '#334155', fontSize: 11, fontWeight: '700', flex: 1 },
-  winnerText: { color: '#b45309', fontSize: 16, fontWeight: '900', textAlign: 'center', marginVertical: 6 },
+  lastTrickSeat: { color: theme.subtleText, fontSize: 11, fontWeight: '700', flex: 1 },
+  winnerText: { color: theme.warnText, fontSize: 16, fontWeight: '900', textAlign: 'center', marginVertical: 6 },
+  takeOverBanner: {
+    backgroundColor: theme.heroBg,
+    borderWidth: 1.5,
+    borderColor: theme.heroBorder,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 8,
+    gap: 8,
+    alignItems: 'center',
+  },
+  takeOverText: {
+    color: theme.heroSub,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  takeOverBtn: {
+    backgroundColor: theme.primaryBtn,
+    borderWidth: 1,
+    borderColor: theme.primaryBorder,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+  },
+  takeOverBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
 });

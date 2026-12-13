@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useTheme } from '../../theme/ThemeContext';
 
 const SECTIONS = [
   ['guide.host', '🎯'],
@@ -14,6 +15,8 @@ const SECTIONS = [
 
 export default function GameGuideModal({ visible, onClose }) {
   const { t } = useLanguage();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -37,23 +40,23 @@ export default function GameGuideModal({ visible, onClose }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme) => StyleSheet.create({
   overlay: {
-    flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center',
+    flex: 1, backgroundColor: theme.overlay, justifyContent: 'center',
     alignItems: 'center', padding: 20,
   },
   card: {
-    backgroundColor: '#ffffff', borderRadius: 18, padding: 18, width: '100%',
-    maxWidth: 420, borderWidth: 2, borderColor: '#38bdf8',
+    backgroundColor: theme.card, borderRadius: 18, padding: 18, width: '100%',
+    maxWidth: 420, borderWidth: 2, borderColor: theme.cardBorder,
   },
-  title: { color: '#0f172a', fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
+  title: { color: theme.text, fontSize: 17, fontWeight: '800', marginBottom: 10, textAlign: 'center' },
   scroll: { maxHeight: 360 },
   section: { flexDirection: 'row', gap: 8, marginBottom: 12, alignItems: 'flex-start' },
   sectionIcon: { fontSize: 16 },
-  sectionText: { flex: 1, color: '#334155', fontSize: 12, lineHeight: 18 },
+  sectionText: { flex: 1, color: theme.subtleText, fontSize: 12, lineHeight: 18 },
   close: {
-    backgroundColor: '#f0f9ff', borderWidth: 1.5, borderColor: '#0284c7', borderRadius: 10, paddingVertical: 10,
+    backgroundColor: theme.secondaryBtn, borderWidth: 1.5, borderColor: theme.secondaryBorder, borderRadius: 10, paddingVertical: 10,
     alignItems: 'center', marginTop: 8,
   },
-  closeText: { color: '#0369a1', fontSize: 13, fontWeight: '800' },
+  closeText: { color: theme.secondaryText, fontSize: 13, fontWeight: '800' },
 });

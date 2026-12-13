@@ -32,6 +32,7 @@ import {
   playCards,
   computeScoreBand,
   scoreHand,
+  markReadyForNextRound,
 } from './engines/fortyScoresEngine.js';
 
 // ── tiny harness ─────────────────────────────────────────────────────────────
@@ -214,6 +215,10 @@ test('level A: +1 wins, +0 does not, jumps clamp at A', () => {
 
   const a0 = applyLevelDelta({ level: 'A', hasWonLevel2AsBanker: true }, 0, false);
   eq(a0.wonMatch, false, 'A +0 does not win');
+
+  const attackerA = applyLevelDelta({ level: 'A', hasWonLevel2AsBanker: true }, 3, false);
+  eq(attackerA.wonMatch, false, 'attackers on A must never win match');
+  eq(attackerA.level, 'A', 'attacker level stays A');
 });
 
 test('level drops clamp at 2', () => {
@@ -630,7 +635,7 @@ test('single trick: trump beats led suit and points go to the winner', () => {
   eq(state.lastTrick.winnerTeam, 'B');
   eq(state.lastTrick.points, 10, 'king points');
   eq(state.capturedPoints.B, 10);
-  eq(state.phase, PHASES.SCORING, 'hand over');
+  eq(state.phase, PHASES.HAND_COMPLETE, 'hand auto-scored');
 });
 
 test('single trick: follow suit is enforced', () => {
@@ -923,15 +928,30 @@ test('must-play 2: defending at 2 earns the flag and advances', () => {
   eq(state.teams.A.hasWonLevel2AsBanker, true);
 });
 
-test('match win at level A', () => {
-  const state = scoringState({ capturedB: 40, winnerTeam: 'B', levelB: 'A', flagB: true });
-  const result = scoreHand(state);
+test('match win at level A requires defending as Host starting at A', () => {
+  // 1. Attackers (Team B) at Level A scoring >= 40 only seize Hostship, do NOT win match
+  const attackerWin = scoringState({ capturedB: 40, winnerTeam: 'B', levelB: 'A', flagB: true });
+  const r1 = scoreHand(attackerWin);
+  eq(r1.wonMatch, false, 'attackers cannot win on Level A');
+  eq(attackerWin.phase, PHASES.HAND_COMPLETE);
+  eq(attackerWin.teams.B.level, 'A');
+  eq(r1.newBankerSeat, 4, 'Team B takes Hostship');
 
-  eq(result.wonMatch, true);
-  eq(result.matchWinner, 'B');
-  eq(state.phase, PHASES.MATCH_OVER);
-  eq(state.matchWinner, 'B');
-  eq(state.nextHand, null);
+  // 2. Defending Host starting at K and jumping to A does NOT win yet
+  const fromK = scoringState({ capturedB: 0, winnerTeam: 'A', levelA: 'K', flagA: true });
+  const r2 = scoreHand(fromK);
+  eq(r2.wonMatch, false, 'must start the round at Level A to win');
+  eq(fromK.phase, PHASES.HAND_COMPLETE);
+  eq(fromK.teams.A.level, 'A');
+
+  // 3. Defending Host starting at A and defending (< 40 pts) wins the match
+  const hostWin = scoringState({ capturedB: 35, winnerTeam: 'A', levelA: 'A', flagA: true });
+  const r3 = scoreHand(hostWin);
+  eq(r3.wonMatch, true);
+  eq(r3.matchWinner, 'A');
+  eq(hostWin.phase, PHASES.MATCH_OVER);
+  eq(hostWin.matchWinner, 'A');
+  eq(hostWin.nextHand, null);
 });
 
 // ── 15. Hand lifecycle ───────────────────────────────────────────────────────
@@ -976,8 +996,9 @@ test('a single-card hand ends in SCORING after the fourth play', () => {
   playCards(state, 3, ['H-4']);
   playCards(state, 2, ['H-3']);
 
-  eq(state.phase, PHASES.SCORING);
+  eq(state.phase, PHASES.HAND_COMPLETE);
   eq(state.lastTrick.winnerSeat, 4, 'highest led-suit card wins');
+  eq(Boolean(state.scoreResult), true, 'scoreResult computed automatically');
 });
 
 // ── 15. Deterministic kitty reveal, flip window, kitty trumps, score controller ──
@@ -1127,7 +1148,7 @@ test('kitty trump ties keep the first played exact level card', () => {
   const fourth = nextSeat(third);
   playCards(state, fourth, ['s7-' + fourth]);
 
-  eq(state.phase, PHASES.SCORING);
+  eq(state.phase, PHASES.HAND_COMPLETE);
   eq(state.lastTrick.winnerSeat, 1, 'first exact level card wins the tie');
 });
 
@@ -1138,6 +1159,30 @@ test('scoreHand rejects non-final-trick winners when seat is supplied', () => {
   const allowed = scoringState({ capturedB: 35, winnerTeam: 'B' });
   const result = scoreHand(allowed, 3);
   eq(result.totalPoints, 40);
+});
+
+test('markReadyForNextRound collects ready players and auto-starts when all ready', () => {
+  const state = scoringState({ capturedB: 35, winnerTeam: 'A' });
+  state.players = [
+    { user_id: 'u1', seat_number: 1 },
+    { user_id: 'u2', seat_number: 2 },
+    { user_id: 'u3', seat_number: 3 },
+    { user_id: 'u4', seat_number: 4 },
+  ];
+  scoreHand(state);
+  eq(state.phase, PHASES.HAND_COMPLETE);
+  deepEq(state.readyNextRoundPlayers, []);
+
+  markReadyForNextRound(state, 'u1');
+  markReadyForNextRound(state, 'u1'); // idempotent
+  markReadyForNextRound(state, 'u2');
+  markReadyForNextRound(state, 'u3');
+  eq(state.readyNextRoundPlayers.length, 3);
+  eq(state.phase, PHASES.HAND_COMPLETE);
+
+  markReadyForNextRound(state, 'u4');
+  eq(state.phase, PHASES.DEALING, '4th ready auto-starts next hand');
+  deepEq(state.readyNextRoundPlayers, []);
 });
 
 // ── summary ──────────────────────────────────────────────────────────────────

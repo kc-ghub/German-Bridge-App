@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from 'react-native';
 import { soundManager } from '../../services/soundManager';
+import { useTheme } from '../../theme/ThemeContext';
 
 const ITEM_H = 36;
 
@@ -15,6 +16,7 @@ export default function BidWheel({
   hookLabel = 'Hook',
   ofTricksLabel = 'of {{total}} Tricks',
 }) {
+  const { theme } = useTheme();
   const bidWheelRef = useRef(null);
   const [selectedBid, setSelectedBid] = useState(initialBid);
 
@@ -29,10 +31,10 @@ export default function BidWheel({
 
   return (
     <View style={{ width: '100%', alignItems: 'center', marginTop: 6 }}>
-      <Text style={styles.centerArenaSubText}>Roll or tap to select your bid:</Text>
+      <Text style={[styles.centerArenaSubText, { color: theme.subtleText }]}>Roll or tap to select your bid:</Text>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 14, marginTop: 10 }}>
-        <View style={{ width: 116, height: ITEM_H * 3, backgroundColor: '#0f172a', borderRadius: 12, borderWidth: 1, borderColor: '#334155', overflow: 'hidden', position: 'relative' }}>
+        <View style={{ width: 116, height: ITEM_H * 3, backgroundColor: theme.surface, borderRadius: 12, borderWidth: 1, borderColor: theme.surfaceBorder, overflow: 'hidden', position: 'relative' }}>
           <View
             pointerEvents="none"
             style={{
@@ -99,12 +101,12 @@ export default function BidWheel({
             onSubmitBid(selectedBid);
           }}
           style={{
-            backgroundColor: isSelectedForbidden ? '#475569' : '#2563eb',
+            backgroundColor: isSelectedForbidden ? '#475569' : theme.primaryBtn,
             paddingVertical: 14,
             paddingHorizontal: 18,
             borderRadius: 10,
             borderWidth: 1,
-            borderColor: isSelectedForbidden ? '#64748b' : '#60a5fa',
+            borderColor: isSelectedForbidden ? '#64748b' : theme.primaryBorder,
             opacity: isSelectedForbidden || loading ? 0.75 : 1,
             minWidth: 145,
             alignItems: 'center',
@@ -125,7 +127,7 @@ export default function BidWheel({
 const styles = StyleSheet.create({
   centerArenaSubText: {
     fontSize: 13,
-    color: '#475569',
+    color: '#bae6fd',
     fontWeight: '600',
     textAlign: 'center',
   },

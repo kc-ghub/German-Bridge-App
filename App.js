@@ -33,7 +33,9 @@ import {
 } from './src/core/gameEngine';
 import { getGameConfig } from './src/core/gameRegistry';
 import { LanguageProvider, useLanguage } from './src/i18n/LanguageContext';
+import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { createMatch as createFortyMatch, startHand as startFortyHand } from './src/core/engines/fortyScoresEngine.js';
+import { EMPTY_PROFILE_STATS, buildMatchStatsPayload } from './src/core/rankSystem';
 import { pauseTable, resumeTable, isSeatPaused, isTablePaused } from './src/core/gamePause.js';
 import FortyScoresBoard from './src/features/FortyScores/FortyScoresBoard';
 import { soundManager } from './src/services/soundManager';
@@ -42,6 +44,7 @@ import HowToPlayModal from './src/features/Rules/HowToPlayModal';
 import GameGuideModal from './src/features/Rules/GameGuideModal';
 import { GameBoard } from './src/features/GameBoard';
 import LobbyScreen from './src/features/Lobby/LobbyScreen';
+import { IOSInstallTipBanner } from './src/features/shared/FullscreenControl';
 
 const AnimatedTouchable = Animated.createAnimatedComponent(TouchableOpacity);
 
@@ -92,6 +95,14 @@ class ErrorBoundary extends Component {
   }
 }
 
+const CLIENT_SESSION_KEY = 'client_session_id';
+const generateClientSessionId = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cs-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
 // Session persistence helpers
 const saveSession = (key, val) => {
   if (typeof window !== 'undefined' && window.localStorage) {
@@ -114,13 +125,16 @@ const getSession = (key) => {
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <AppContent />
-    </LanguageProvider>
+    <ThemeProvider>
+      <LanguageProvider>
+        <AppContent />
+      </LanguageProvider>
+    </ThemeProvider>
   );
 }
 
 function AppContent() {
+  const { theme } = useTheme();
   // Web PWA viewport & overscroll protection
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -166,6 +180,49 @@ function AppContent() {
   const [userRole, setUserRole] = useState(null); // 'host' | 'guest'
   const [isAnonymous, setIsAnonymous] = useState(true); // conservative until auth resolves
   const [authenticatedEmail, setAuthenticatedEmail] = useState('');
+  const [memberStats, setMemberStats] = useState(EMPTY_PROFILE_STATS);
+  const [memberStatsById, setMemberStatsById] = useState({});
+  const recordedMatchKeysRef = useRef(new Set());
+  const clientSessionIdRef = useRef(null);
+  const isEvictingRef = useRef(false);
+
+  const getOrCreateClientSessionId = (forceNew = false) => {
+    if (!forceNew && clientSessionIdRef.current) return clientSessionIdRef.current;
+    if (!forceNew && typeof sessionStorage !== 'undefined') {
+      try {
+        const existing = sessionStorage.getItem(CLIENT_SESSION_KEY);
+        if (existing) {
+          clientSessionIdRef.current = existing;
+          return existing;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    const nextId = generateClientSessionId();
+    clientSessionIdRef.current = nextId;
+    if (typeof sessionStorage !== 'undefined') {
+      try {
+        sessionStorage.setItem(CLIENT_SESSION_KEY, nextId);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return nextId;
+  };
+
+  const claimActiveSession = async (targetUserId, forceNew = false) => {
+    if (!targetUserId) return;
+    const sessionId = getOrCreateClientSessionId(forceNew);
+    try {
+      await supabase
+        .from('profiles')
+        .update({ active_session_id: sessionId })
+        .eq('id', targetUserId);
+    } catch {
+      // Migration may not be applied yet; fail gracefully.
+    }
+  };
   const [authUser, setAuthUser] = useState(null);
   const [authReady, setAuthReady] = useState(false);
   
@@ -175,6 +232,7 @@ function AppContent() {
   const [roundMode, setRoundMode] = useState('mountain');
   const [selectedGameType, setSelectedGameType] = useState('forty_scores');
   const [teamMode, setTeamMode] = useState('assigned');
+  const [requireAllReady, setRequireAllReady] = useState(true);
 
   // Invitee Join Form State (Guest)
   const [joinRoomCode, setJoinRoomCode] = useState('');
@@ -184,8 +242,11 @@ function AppContent() {
   // Active Game & Lobby State
   const [currentRoom, setCurrentRoom] = useState(null);
   const [players, setPlayers] = useState([]);
+  const [onlineUserIds, setOnlineUserIds] = useState([]);
+  const [hostOfflineReady, setHostOfflineReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [statusBanner, setStatusBanner] = useState(null);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const setErrorLog = (msg) => setStatusBanner(msg ? { type: 'error', message: msg } : null);
   const [roundCountdown, setRoundCountdown] = useState(null);
 
@@ -324,10 +385,27 @@ function AppContent() {
     return resolvedNickname;
   };
 
+  const fetchMemberStats = async (targetUserId) => {
+    if (!targetUserId) return;
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('score, games_played, wins, gb_games, gb_wins, fs_games, fs_wins')
+        .eq('id', targetUserId)
+        .maybeSingle();
+      if (!error && data) {
+        setMemberStats({ ...EMPTY_PROFILE_STATS, ...data });
+      }
+    } catch {
+      // Migration may not be applied yet; keep default empty stats.
+    }
+  };
+
   // Applies a signed-in, non-anonymous user to local state.
   // Never signs the user out or demotes them.
-  const applyAuthenticatedUser = async (authUser) => {
+  const applyAuthenticatedUser = async (authUser, { claimSession = true, forceNewSession = false } = {}) => {
     if (!authUser) return;
+    isEvictingRef.current = false;
     setAuthUser(authUser);
     setUserId(authUser.id);
     setIsAnonymous(false);
@@ -337,7 +415,64 @@ function AppContent() {
     if (resolvedNickname) {
       setNickname(prev => (prev.trim() ? prev : resolvedNickname));
     }
+    if (claimSession) {
+      await claimActiveSession(authUser.id, forceNewSession);
+    }
+    fetchMemberStats(authUser.id);
   };
+
+  // Batch-load stats for members in the current waiting room
+  useEffect(() => {
+    if (!currentRoom?.id || currentRoom.status !== 'lobby') return;
+    const memberIds = [...new Set(
+      players.filter((p) => p?.user_id && p.is_anonymous === false).map((p) => p.user_id),
+    )];
+    if (memberIds.length === 0) return;
+    let cancelled = false;
+    supabase
+      .from('profiles')
+      .select('id, score, games_played, wins, gb_games, gb_wins, fs_games, fs_wins')
+      .in('id', memberIds)
+      .then(({ data, error }) => {
+        if (cancelled || error || !Array.isArray(data)) return;
+        const map = {};
+        data.forEach((row) => {
+          map[row.id] = { ...EMPTY_PROFILE_STATS, ...row };
+        });
+        setMemberStatsById(map);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [currentRoom?.id, currentRoom?.status, players]);
+
+  // Record match stats once when a match reaches MATCH_OVER / game_over
+  useEffect(() => {
+    const payload = buildMatchStatsPayload(currentRoom);
+    if (!payload) return;
+    if (recordedMatchKeysRef.current.has(payload.matchKey)) return;
+    // Let the host record (or any member if host is anonymous/unavailable)
+    const isHostPlayer = currentRoom?.host_id === userId;
+    if (!isHostPlayer && isAnonymous) return;
+
+    recordedMatchKeysRef.current.add(payload.matchKey);
+    supabase
+      .rpc('record_match_result', {
+        p_match_key: payload.matchKey,
+        p_room_id: payload.roomId,
+        p_game_type: payload.gameType,
+        p_results: payload.results,
+      })
+      .then(({ error }) => {
+        if (error) {
+          console.warn('record_match_result skipped:', error.message);
+          return;
+        }
+        if (!isAnonymous && userId) {
+          fetchMemberStats(userId);
+        }
+      })
+      .catch(() => {});
+  }, [currentRoom?.id, currentRoom?.game_state?.phase, currentRoom?.game_state?.matchWinner, userId, isAnonymous]);
 
   // 1. Initialize Session & Prioritize Deep-Link URL Over Stale Sessions
   useEffect(() => {
@@ -408,6 +543,9 @@ function AppContent() {
 
             if (!roomErr && room && (room.status === 'lobby' || room.status === 'playing')) {
               setNickname(prev => savedSession.nickname || prev);
+              if (room.status === 'playing' && Array.isArray(room.game_state?.players)) {
+                setPlayers(room.game_state.players);
+              }
               setUserRole(savedSession.role || 'guest');
               setCurrentRoom(room);
             } else {
@@ -448,7 +586,8 @@ function AppContent() {
           // Pre-seat auth only: never swap identity while seated at a table.
           if (currentRoomRef.current) return;
           // Never await Supabase calls inside this callback: it runs under the auth lock.
-          setTimeout(() => { void applyAuthenticatedUser(user); }, 0);
+          const shouldClaim = event === 'SIGNED_IN';
+          setTimeout(() => { void applyAuthenticatedUser(user, { claimSession: shouldClaim }); }, 0);
         }
       } else if (event === 'SIGNED_OUT') {
         setAuthUser(null);
@@ -465,6 +604,145 @@ function AppContent() {
     if (!pendingInviteCode || !authReady || isAnonymous || !userId) return;
     setUserRole('guest');
   }, [pendingInviteCode, authReady, isAnonymous, userId]);
+
+  // "Newest Login Wins" single-session enforcement for registered members
+  useEffect(() => {
+    if (isAnonymous || !userId) return undefined;
+
+    const handleEviction = async () => {
+      if (isEvictingRef.current) return;
+      isEvictingRef.current = true;
+
+      saveSession('active_game_session', null);
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem('active_game_session');
+      }
+      if (channelRef.current) {
+        try {
+          await channelRef.current.untrack();
+          supabase.removeChannel(channelRef.current);
+        } catch {
+          // Ignore cleanup errors
+        }
+        channelRef.current = null;
+      }
+
+      try {
+        await supabase.auth.signOut({ scope: 'local' });
+      } catch {
+        // Ignore signOut errors
+      }
+
+      setCurrentRoom(null);
+      setPlayers([]);
+      setOnlineUserIds([]);
+      setHostOfflineReady(false);
+      setUserRole(null);
+      setAuthenticatedEmail('');
+      setAuthUser(null);
+      setUserId(null);
+      setIsAnonymous(true);
+      setMemberStats(EMPTY_PROFILE_STATS);
+      setStatusBanner({ type: 'info', message: t('app.notice.evicted') });
+    };
+
+    const verifySessionMatches = async () => {
+      const localId = clientSessionIdRef.current;
+      if (!localId || isEvictingRef.current) return;
+      try {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('active_session_id')
+          .eq('id', userId)
+          .maybeSingle();
+        if (!error && data?.active_session_id && data.active_session_id !== localId) {
+          void handleEviction();
+        }
+      } catch {
+        // Ignore transient errors
+      }
+    };
+
+    const profileChannel = supabase
+      .channel(`profile_session_${userId}`)
+      .on('postgres_changes', {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'profiles',
+        filter: `id=eq.${userId}`,
+      }, (payload) => {
+        const nextId = payload.new?.active_session_id;
+        const localId = clientSessionIdRef.current;
+        if (nextId && localId && nextId !== localId) {
+          void handleEviction();
+        }
+      })
+      .subscribe();
+
+    const onFocusOrVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void verifySessionMatches();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onFocusOrVisible);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onFocusOrVisible);
+      }
+    }
+
+    const pollId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void verifySessionMatches();
+    }, 30000);
+
+    return () => {
+      clearInterval(pollId);
+      supabase.removeChannel(profileChannel);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onFocusOrVisible);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onFocusOrVisible);
+        }
+      }
+    };
+  }, [isAnonymous, userId]);
+
+  // Web-only: detect new Vercel deploys on focus/visibility without interrupting gameplay
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || typeof document === 'undefined') {
+      return undefined;
+    }
+    const currentScript = Array.from(document.querySelectorAll('script[src]'))
+      .map((s) => s.getAttribute('src') || '')
+      .find((src) => src.includes('AppEntry-'));
+    if (!currentScript) return undefined;
+
+    let lastCheckedAt = 0;
+    const checkForUpdate = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 120000) return;
+      lastCheckedAt = now;
+      try {
+        const res = await fetch(`/index.html?t=${now}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const html = await res.text();
+        const match = html.match(/src="([^"]*AppEntry-[^"]+\.js)"/);
+        if (match && match[1] && match[1] !== currentScript) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // Ignore offline/network errors
+      }
+    };
+
+    window.addEventListener('focus', checkForUpdate);
+    document.addEventListener('visibilitychange', checkForUpdate);
+    return () => {
+      window.removeEventListener('focus', checkForUpdate);
+      document.removeEventListener('visibilitychange', checkForUpdate);
+    };
+  }, []);
 
   // Host screen: load this member's saved matches.
   useEffect(() => {
@@ -544,9 +822,6 @@ function AppContent() {
     channelRef.current = channel;
 
     channel.on('presence', { event: 'sync' }, () => {
-      // Freeze seating roster once match is active to prevent mid-game seat shifting.
-      if (currentRoomRef.current?.status !== 'lobby') return;
-
       const state = channel.presenceState();
       const activeList = [];
       Object.entries(state).forEach(([_, presences]) => {
@@ -554,6 +829,11 @@ function AppContent() {
           activeList.push(presences[0]);
         }
       });
+
+      setOnlineUserIds(activeList.map((p) => p.user_id).filter(Boolean));
+
+      // Freeze seating roster once match is active to prevent mid-game seat shifting.
+      if (currentRoomRef.current?.status !== 'lobby') return;
 
       activeList.sort((a, b) => {
         if (a.is_host && !b.is_host) return -1;
@@ -757,7 +1037,7 @@ function AppContent() {
       });
       if (error) throw error;
       if (!data?.user) throw new Error(t('app.err.signinNoUser'));
-      await applyAuthenticatedUser(data.user);
+      await applyAuthenticatedUser(data.user, { claimSession: true, forceNewSession: true });
       return { ok: true, email: data.user.email || cleanEmail };
     } catch (err) {
       return { ok: false, error: err.message };
@@ -791,7 +1071,7 @@ function AppContent() {
       if (data?.session && data?.user) {
         // Confirm email = OFF: the account is live immediately.
         await ensureProfile(data.user, cleanNickname);
-        await applyAuthenticatedUser(data.user);
+        await applyAuthenticatedUser(data.user, { claimSession: true, forceNewSession: true });
         return { ok: true, email: data.user.email || cleanEmail };
       }
 
@@ -970,7 +1250,11 @@ function AppContent() {
 
       let lobbyGameState = null;
       if (selectedGameType === 'forty_scores') {
-        lobbyGameState = { teamMode, seatAssignments: { [userId]: 1 } };
+        lobbyGameState = {
+          teamMode,
+          seatAssignments: { [userId]: 1 },
+          config: { requireAllReady },
+        };
         const { error: typeErr } = await supabase
           .from('rooms')
           .update({ game_type: 'forty_scores', game_state: lobbyGameState })
@@ -1144,10 +1428,6 @@ function AppContent() {
         throw new Error(t('app.err.roomMissing', { code: cleanCode }));
       }
 
-      if (room.status !== 'lobby') {
-        throw new Error(t('app.err.roomStarted'));
-      }
-
       if (room.passcode !== joinPasscode.trim()) {
         throw new Error(t('app.err.passcodeIncorrect'));
       }
@@ -1158,6 +1438,123 @@ function AppContent() {
           { id: effectiveUserId, nickname: nickname.trim() || 'Player' },
           { onConflict: 'id' },
         );
+
+      if (room.status === 'playing') {
+        const gsPlayers = Array.isArray(room.game_state?.players) ? room.game_state.players : [];
+        let matchedPlayer = gsPlayers.find((p) => p.user_id === effectiveUserId);
+
+        if (!matchedPlayer) {
+          const cleanNick = nickname.trim().toLowerCase();
+          const nickMatches = gsPlayers.filter(
+            (p) => (p.nickname || '').trim().toLowerCase() === cleanNick,
+          );
+          if (nickMatches.length === 1) {
+            matchedPlayer = nickMatches[0];
+          }
+        }
+
+        if (!matchedPlayer) {
+          throw new Error(t('app.err.roomStarted'));
+        }
+
+        let updatedRoom = room;
+        const oldUserId = matchedPlayer.user_id;
+
+        if (oldUserId && oldUserId !== effectiveUserId) {
+          const remapMap = (obj) => {
+            if (!obj || typeof obj !== 'object' || !Object.prototype.hasOwnProperty.call(obj, oldUserId)) {
+              return obj;
+            }
+            const next = { ...obj, [effectiveUserId]: obj[oldUserId] };
+            delete next[oldUserId];
+            return next;
+          };
+
+          const prevGs = room.game_state || {};
+          const nextGs = {
+            ...prevGs,
+            players: gsPlayers.map((p) => (p.user_id === oldUserId ? { ...p, user_id: effectiveUserId } : p)),
+            seatAssignments: remapMap(prevGs.seatAssignments),
+            allowedPlayerIds: Array.isArray(prevGs.allowedPlayerIds)
+              ? prevGs.allowedPlayerIds.map((id) => (id === oldUserId ? effectiveUserId : id))
+              : prevGs.allowedPlayerIds,
+            hands: remapMap(prevGs.hands),
+            bids: remapMap(prevGs.bids),
+            tricksWon: remapMap(prevGs.tricksWon),
+            roundScores: remapMap(prevGs.roundScores),
+            cumulativeScores: remapMap(prevGs.cumulativeScores),
+            trick: Array.isArray(prevGs.trick)
+              ? prevGs.trick.map((entry) => (entry.user_id === oldUserId ? { ...entry, user_id: effectiveUserId } : entry))
+              : prevGs.trick,
+            lastTrickResult: prevGs.lastTrickResult?.winnerId === oldUserId
+              ? { ...prevGs.lastTrickResult, winnerId: effectiveUserId }
+              : prevGs.lastTrickResult,
+            scoreHistory: Array.isArray(prevGs.scoreHistory)
+              ? prevGs.scoreHistory.map((rec) => ({
+                  ...rec,
+                  bids: remapMap(rec.bids),
+                  tricksWon: remapMap(rec.tricksWon),
+                  roundScores: remapMap(rec.roundScores),
+                  cumulativeScores: remapMap(rec.cumulativeScores),
+                }))
+              : prevGs.scoreHistory,
+          };
+          if (typeof prevGs.version === 'number') {
+            nextGs.version = prevGs.version + 1;
+          }
+
+          const roomPatch = { game_state: nextGs };
+          if (room.host_id === oldUserId) {
+            roomPatch.host_id = effectiveUserId;
+          }
+
+          const { error: roomUpdateErr } = await supabase
+            .from('rooms')
+            .update(roomPatch)
+            .eq('id', room.id);
+          if (roomUpdateErr) throw roomUpdateErr;
+
+          await supabase
+            .from('room_players')
+            .delete()
+            .eq('room_id', room.id)
+            .eq('user_id', oldUserId);
+
+          updatedRoom = { ...room, ...roomPatch };
+        }
+
+        if (Number.isInteger(matchedPlayer.seat_number)) {
+          await supabase
+            .from('room_players')
+            .upsert(
+              {
+                room_id: updatedRoom.id,
+                user_id: effectiveUserId,
+                seat_number: matchedPlayer.seat_number,
+                status: 'active',
+              },
+              { onConflict: 'room_id,user_id' },
+            );
+        }
+
+        const restoredRole = updatedRoom.host_id === effectiveUserId ? 'host' : 'guest';
+        const restoredNick = matchedPlayer.nickname || nickname.trim();
+        saveSession('active_game_session', {
+          roomId: updatedRoom.id,
+          nickname: restoredNick,
+          role: restoredRole,
+        });
+
+        setPlayers(updatedRoom.game_state?.players || []);
+        setUserRole(restoredRole);
+        setCurrentRoom(updatedRoom);
+        setPendingInviteCode(null);
+        return;
+      }
+
+      if (room.status !== 'lobby') {
+        throw new Error(t('app.err.roomStarted'));
+      }
 
       let allowedPlayerIds = room.game_state?.allowedPlayerIds;
       if (room.saved_game_id && (!Array.isArray(allowedPlayerIds) || allowedPlayerIds.length === 0)) {
@@ -1205,13 +1602,14 @@ function AppContent() {
         }
       }
 
+      const lobbyRole = room.host_id === effectiveUserId ? 'host' : 'guest';
       saveSession('active_game_session', {
         roomId: room.id,
         nickname: nickname.trim(),
-        role: 'guest'
+        role: lobbyRole,
       });
 
-      setUserRole('guest');
+      setUserRole(lobbyRole);
       setCurrentRoom(room);
       setPendingInviteCode(null);
     });
@@ -1222,6 +1620,7 @@ function AppContent() {
     isLeavingRef.current = true;
     const isHost = currentRoom && currentRoom.host_id === userId;
     const roomId = currentRoom?.id;
+    const roomStatus = currentRoom?.status;
     
     saveSession('active_game_session', null);
     
@@ -1241,17 +1640,102 @@ function AppContent() {
     
     setCurrentRoom(null);
     setPlayers([]);
+    setOnlineUserIds([]);
+    setHostOfflineReady(false);
     setUserRole(null);
     setLoading(false);
 
     try {
-      if (isHost && roomId) {
+      // Only delete the room if the Host leaves while still in the lobby.
+      // Mid-game ('playing'), keep the room alive so the Host can rejoin or a teammate can take over.
+      if (isHost && roomId && roomStatus === 'lobby') {
         await supabase.from('rooms').delete().eq('id', roomId);
-      } else if (!isHost && roomId && userId) {
+      } else if (roomId && userId) {
         await supabase.from('room_players').delete().eq('room_id', roomId).eq('user_id', userId);
       }
     } catch (err) {
       console.error('Cleanup error during leave:', err);
+    }
+  };
+
+  // Detect if Host is offline for >10s during an active match
+  useEffect(() => {
+    if (currentRoom?.status !== 'playing' || !currentRoom?.host_id || currentRoom.host_id === userId) {
+      setHostOfflineReady(false);
+      return undefined;
+    }
+    if (onlineUserIds.length === 0 || onlineUserIds.includes(currentRoom.host_id)) {
+      setHostOfflineReady(false);
+      return undefined;
+    }
+    const timer = setTimeout(() => setHostOfflineReady(true), 10000);
+    return () => clearTimeout(timer);
+  }, [currentRoom?.id, currentRoom?.status, currentRoom?.host_id, onlineUserIds, userId]);
+
+  const canTakeOverHost = (() => {
+    if (!hostOfflineReady || currentRoom?.status !== 'playing' || !userId || currentRoom.host_id === userId) {
+      return false;
+    }
+    const roster = Array.isArray(currentRoom.game_state?.players) && currentRoom.game_state.players.length
+      ? currentRoom.game_state.players
+      : players;
+    const onlineSet = new Set(onlineUserIds);
+    const onlineCandidates = roster
+      .filter((p) => p?.user_id && p.user_id !== currentRoom.host_id && onlineSet.has(p.user_id))
+      .sort((a, b) => (a.seat_number || 99) - (b.seat_number || 99));
+
+    if (onlineCandidates.length === 0) return false;
+
+    if (currentRoom.game_type === 'forty_scores') {
+      const hostPlayer = roster.find((p) => p.user_id === currentRoom.host_id);
+      if (hostPlayer?.seat_number) {
+        const partnerSeatNum = ((hostPlayer.seat_number - 1 + 2) % 4) + 1;
+        const partner = onlineCandidates.find((p) => p.seat_number === partnerSeatNum);
+        if (partner) return partner.user_id === userId;
+      }
+    }
+
+    const memberCandidate = onlineCandidates.find((p) => p.is_anonymous === false);
+    const chosen = memberCandidate || onlineCandidates[0];
+    return chosen?.user_id === userId;
+  })();
+
+  const handleTakeOverHost = async () => {
+    if (!currentRoom?.id || !userId) return;
+    setLoading(true);
+    setErrorLog('');
+    try {
+      const { data, error } = await supabase.rpc('transfer_room_host', {
+        p_room_id: currentRoom.id,
+        p_new_host_id: userId,
+      });
+      if (error) throw error;
+      const row = Array.isArray(data) ? data[0] : data;
+      if (row && row.success === false) {
+        throw new Error(t('host.takeOverFailed'));
+      }
+
+      setCurrentRoom((prev) => (prev ? { ...prev, host_id: userId } : prev));
+      setUserRole('host');
+      setHostOfflineReady(false);
+      saveSession('active_game_session', {
+        roomId: currentRoom.id,
+        nickname: nickname.trim() || 'Host',
+        role: 'host',
+      });
+      if (channelRef.current) {
+        await channelRef.current.track({
+          user_id: userId,
+          nickname: nickname || 'Player',
+          is_host: true,
+          is_anonymous: isAnonymous,
+          joined_at: Date.now(),
+        });
+      }
+    } catch (err) {
+      setErrorLog(err?.message || t('host.takeOverFailed'));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -1359,6 +1843,9 @@ function AppContent() {
           createFortyMatch({ dealerSeat }),
           { dealerSeat, isOpenBanker: true },
         );
+        fortyState.config = {
+          requireAllReady: currentRoom.game_state?.config?.requireAllReady ?? requireAllReady,
+        };
         fortyState.players = seatedPlayers.map((p) => ({
           ...p,
           is_anonymous: p.is_anonymous ?? true,
@@ -1833,18 +2320,28 @@ function AppContent() {
 
   return (
     <ErrorBoundary>
-    <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <ScrollView contentContainerStyle={[styles.container, { backgroundColor: theme.backdrop }]} keyboardShouldPersistTaps="handled">
+      {updateAvailable && currentRoom?.status !== 'playing' && Platform.OS === 'web' ? (
+        <TouchableOpacity
+          style={[styles.updateBanner, { backgroundColor: theme.infoBg, borderColor: theme.infoBorder }]}
+          onPress={() => { if (typeof window !== 'undefined') window.location.reload(); }}
+        >
+          <Text style={[styles.updateBannerText, { color: theme.infoText }]}>{t('app.updateReady')}</Text>
+        </TouchableOpacity>
+      ) : null}
+      <IOSInstallTipBanner />
       {statusBanner ? (
         <Text style={[
-          styles.errorText, 
-          statusBanner.type === 'success' && { color: '#15803d' },
-          statusBanner.type === 'info' && { color: '#0369a1' }
+          styles.errorText,
+          { color: theme.dangerText },
+          statusBanner.type === 'success' && { color: theme.successText },
+          statusBanner.type === 'info' && { color: theme.accent }
         ]}>
           {statusBanner.type === 'error' ? '⚠️ ' : statusBanner.type === 'success' ? '✅ ' : 'ℹ️ '}
           {statusBanner.message}
         </Text>
       ) : null}
-      {loading && <ActivityIndicator size="small" color="#0284c7" style={{ marginBottom: 10 }} />}
+      {loading && <ActivityIndicator size="small" color={theme.accent} style={{ marginBottom: 10 }} />}
 
       <LobbyScreen
         userRole={userRole}
@@ -1855,6 +2352,8 @@ function AppContent() {
         isAnonymous={isAnonymous}
         authReady={authReady}
         authenticatedEmail={authenticatedEmail}
+        memberStats={memberStats}
+        memberStatsById={memberStatsById}
         nickname={nickname}
         setNickname={setNickname}
         roomPasscode={roomPasscode}
@@ -1887,6 +2386,8 @@ function AppContent() {
         setSelectedGameType={setSelectedGameType}
         teamMode={teamMode}
         setTeamMode={setTeamMode}
+        requireAllReady={requireAllReady}
+        setRequireAllReady={setRequireAllReady}
         onUpdateSeatAssignments={handleUpdateSeatAssignments}
         onBackToHome={() => { setUserRole(null); setStatusBanner(null); }}
         savedGames={savedGames}
@@ -1928,6 +2429,8 @@ function AppContent() {
             players={players}
             loading={loading}
             canSaveGame={canSaveGame}
+            canTakeOverHost={canTakeOverHost}
+            onTakeOverHost={handleTakeOverHost}
             isSoundMuted={isSoundMuted}
             setIsSoundMuted={setIsSoundMuted}
             onSaveGame={handleSaveGame}
@@ -1969,6 +2472,8 @@ function AppContent() {
           onExit={handleLeaveTable}
           soundManager={soundManager}
           canSaveGame={canSaveGame}
+          canTakeOverHost={canTakeOverHost}
+          onTakeOverHost={handleTakeOverHost}
           onSaveGame={handleSaveGame}
           onOpenRules={() => setShowRulesModal(true)}
         />
@@ -1980,24 +2485,35 @@ function AppContent() {
 }
 
 const styles = StyleSheet.create({
-  container: { flexGrow: 1, backgroundColor: '#bae6fd', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  container: { flexGrow: 1, backgroundColor: '#0c4a6e', alignItems: 'center', justifyContent: 'center', padding: 20 },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowGap10: { flexDirection: 'row', gap: 10 },
   textCenter: { textAlign: 'center' },
-  title: { fontSize: 32, fontWeight: 'bold', color: '#0f172a', textAlign: 'center' },
-  subtitle: { fontSize: 14, color: '#0369a1', marginBottom: 20, textAlign: 'center' },
-  card: { backgroundColor: '#ffffff', padding: 24, borderRadius: 18, width: '100%', maxWidth: 400, borderWidth: 2, borderColor: '#38bdf8' },
-  cardTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 16, textAlign: 'center' },
-  label: { color: '#334155', fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 4 },
-  input: { backgroundColor: '#f0f9ff', color: '#0f172a', padding: 12, borderRadius: 12, marginBottom: 12, borderWidth: 1.5, borderColor: '#bae6fd', fontSize: 15 },
-  button: { backgroundColor: '#f97316', padding: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#c2410c' },
+  title: { fontSize: 32, fontWeight: 'bold', color: '#f0f9ff', textAlign: 'center' },
+  subtitle: { fontSize: 14, color: '#7dd3fc', marginBottom: 20, textAlign: 'center' },
+  card: { backgroundColor: '#0f2942', padding: 24, borderRadius: 18, width: '100%', maxWidth: 400, borderWidth: 2, borderColor: '#38bdf8' },
+  cardTitle: { fontSize: 20, fontWeight: '700', color: '#f0f9ff', marginBottom: 16, textAlign: 'center' },
+  label: { color: '#bae6fd', fontSize: 12, fontWeight: '600', marginBottom: 6, marginTop: 4 },
+  input: { backgroundColor: '#091e32', color: '#f0f9ff', padding: 12, borderRadius: 12, marginBottom: 12, borderWidth: 1.5, borderColor: '#0284c7', fontSize: 15 },
+  button: { backgroundColor: '#f97316', padding: 14, borderRadius: 12, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: '#ea580c' },
   
-  cancelButton: { backgroundColor: '#ef4444', padding: 12, borderRadius: 12, alignItems: 'center', marginTop: 12 },
+  cancelButton: { backgroundColor: '#dc2626', padding: 12, borderRadius: 12, alignItems: 'center', marginTop: 12 },
   btnText: { color: '#ffffff', fontWeight: '700', fontSize: 15 },
-  errorText: { color: '#b91c1c', marginBottom: 15, fontWeight: '700', textAlign: 'center' },
-  errorBoundaryContainer: { flex: 1, backgroundColor: '#bae6fd', alignItems: 'center', justifyContent: 'center', padding: 40 },
-  errorBoundaryTitle: { fontSize: 24, fontWeight: 'bold', color: '#b91c1c', marginBottom: 16, textAlign: 'center' },
-  errorBoundaryMessage: { fontSize: 16, color: '#0f172a', marginBottom: 24, textAlign: 'center' },
-  errorBoundaryButton: { backgroundColor: '#f97316', padding: 14, borderRadius: 12, alignItems: 'center', width: '100%', maxWidth: 300, borderWidth: 1.5, borderColor: '#c2410c' },
+  errorText: { color: '#fca5a5', marginBottom: 15, fontWeight: '700', textAlign: 'center' },
+  updateBanner: {
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginBottom: 10,
+    maxWidth: 400,
+    width: '100%',
+    alignItems: 'center',
+  },
+  updateBannerText: { fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  errorBoundaryContainer: { flex: 1, backgroundColor: '#0c4a6e', alignItems: 'center', justifyContent: 'center', padding: 40 },
+  errorBoundaryTitle: { fontSize: 24, fontWeight: 'bold', color: '#fca5a5', marginBottom: 16, textAlign: 'center' },
+  errorBoundaryMessage: { fontSize: 16, color: '#f0f9ff', marginBottom: 24, textAlign: 'center' },
+  errorBoundaryButton: { backgroundColor: '#f97316', padding: 14, borderRadius: 12, alignItems: 'center', width: '100%', maxWidth: 300, borderWidth: 1.5, borderColor: '#ea580c' },
   errorBoundaryButtonText: { color: '#ffffff', fontWeight: '700', fontSize: 15 },
 });

@@ -1,13 +1,15 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions, Modal, TextInput } from 'react-native';
 import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { useTheme } from '../../theme/ThemeContext';
 import { supabase } from '../../../supabaseClient';
 import BidWheel from './BidWheel';
 import HandView from './HandView';
 import { sortHand, calculateForbiddenBid, isFinalBidder, getPlayerSeat } from '../../core/gameEngine';
 import { getOpponentSlots, getRelativeSeatOrder, SEAT_SLOT_STYLES } from '../shared/seatLayout';
 import { getPause, isSeatPaused } from '../../core/gamePause.js';
+import { FullscreenButton } from '../shared/FullscreenControl';
 
 const GameBoard = ({
   currentRoom,
@@ -39,11 +41,15 @@ const GameBoard = ({
   onExit,
   soundManager,
   canSaveGame,
+  canTakeOverHost = false,
+  onTakeOverHost,
   onSaveGame,
   onOpenRules
 }) => {
   const { width } = useWindowDimensions();
   const { t } = useLanguage();
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   const [handAreaWidth, setHandAreaWidth] = useState(0);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showBugModal, setShowBugModal] = useState(false);
@@ -278,8 +284,24 @@ const GameBoard = ({
           >
             <Text style={styles.bugButtonText}>🐛</Text>
           </TouchableOpacity>
+          <FullscreenButton />
         </View>
       </View>
+
+      {canTakeOverHost ? (
+        <View style={styles.takeOverBanner}>
+          <Text style={styles.takeOverText}>{t('host.offlineTitle')}</Text>
+          <TouchableOpacity
+            style={styles.takeOverBtn}
+            disabled={loading}
+            onPress={() => onTakeOverHost && onTakeOverHost()}
+          >
+            <Text style={styles.takeOverBtnText}>
+              {loading ? t('host.takingOver') : t('host.takeOverBtn')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       {saveNotice ? (
         <Text style={[styles.saveNoticeText, saveUi === 'saved' && styles.saveNoticeSuccess]}>
@@ -771,9 +793,9 @@ const GameBoard = ({
   );
 };
 
-const styles = StyleSheet.create({
+const createStyles = (theme) => StyleSheet.create({
   cardWide: {
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.card,
     paddingHorizontal: 12,
     paddingVertical: 14,
     borderRadius: 24,
@@ -784,18 +806,18 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     overflow: 'hidden',
     borderWidth: 2,
-    borderColor: '#38bdf8',
+    borderColor: theme.cardBorder,
   },
   topHUD: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.surface,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 12,
     borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
     marginBottom: 8,
   },
   hudLeft: {
@@ -805,11 +827,11 @@ const styles = StyleSheet.create({
   hudText: {
     fontSize: 14,
     fontWeight: '800',
-    color: '#0f172a',
+    color: theme.text,
   },
   hudSubText: {
     fontSize: 11,
-    color: '#475569',
+    color: theme.mutedText,
     marginTop: 2,
   },
   hudRight: {
@@ -821,25 +843,25 @@ const styles = StyleSheet.create({
     maxWidth: '65%',
   },
   hudButton: {
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.hudButton,
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#7dd3fc',
+    borderColor: theme.hudButtonBorder,
   },
   hudButtonText: {
-    color: '#0369a1',
+    color: theme.hudButtonText,
     fontSize: 11,
     fontWeight: '700',
   },
   bugButton: {
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.hudButton,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#7dd3fc',
+    borderColor: theme.hudButtonBorder,
   },
   bugButtonText: {
     fontSize: 14,
@@ -853,43 +875,43 @@ const styles = StyleSheet.create({
   },
   opponentPod: {
     width: '30%',
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.surface,
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 6,
     borderWidth: 2,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
     alignItems: 'center',
   },
   opponentPodActive: {
-    borderColor: '#f97316',
-    backgroundColor: '#fff7ed',
+    borderColor: theme.podActiveBorder,
+    backgroundColor: theme.podActiveBg,
   },
   opponentPodName: {
-    color: '#0f172a',
+    color: theme.text,
     fontWeight: '700',
     fontSize: 11,
     marginBottom: 2,
   },
   opponentPodCards: {
-    color: '#475569',
+    color: theme.mutedText,
     fontSize: 10,
     marginBottom: 2,
   },
   opponentPodStats: {
-    color: '#0284c7',
+    color: theme.accent,
     fontWeight: '700',
     fontSize: 9.5,
   },
   tableRail: {
-    backgroundColor: '#fbbf24',
-    borderColor: '#f59e0b',
+    backgroundColor: theme.railBg,
+    borderColor: theme.railBorder,
     borderWidth: 5,
     borderRadius: 28,
     padding: 5,
-    shadowColor: '#0284c7',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
+    shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 6,
   },
@@ -903,8 +925,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   feltSurface: {
-    backgroundColor: '#dcfce7',
-    borderColor: '#22c55e',
+    backgroundColor: theme.feltBg,
+    borderColor: theme.feltBorder,
     borderWidth: 1.5,
     borderRadius: 22,
     padding: 14,
@@ -926,10 +948,10 @@ const styles = StyleSheet.create({
   },
   ringSlotCompact: { maxWidth: 64 },
   ringPod: {
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.surface,
     borderRadius: 8,
     borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
     paddingHorizontal: 5,
     paddingVertical: 3,
     alignItems: 'center',
@@ -937,10 +959,10 @@ const styles = StyleSheet.create({
     maxWidth: 86,
     zIndex: 12,
   },
-  ringPodActive: { borderColor: '#f97316', backgroundColor: '#fff7ed' },
-  ringPodPaused: { borderColor: '#f59e0b', backgroundColor: '#fef3c7' },
-  ringPodName: { color: '#0f172a', fontSize: 9, fontWeight: '800', maxWidth: 80 },
-  ringPodMeta: { color: '#475569', fontSize: 8, fontWeight: '700', marginTop: 1 },
+  ringPodActive: { borderColor: theme.podActiveBorder, backgroundColor: theme.podActiveBg },
+  ringPodPaused: { borderColor: theme.podPausedBorder, backgroundColor: theme.podPausedBg },
+  ringPodName: { color: theme.text, fontSize: 9, fontWeight: '800', maxWidth: 80 },
+  ringPodMeta: { color: theme.mutedText, fontSize: 8, fontWeight: '700', marginTop: 1 },
   ringPodPause: { position: 'absolute', top: -6, right: -5, fontSize: 11 },
   ringCard: {
     width: 48,
@@ -1033,14 +1055,14 @@ const styles = StyleSheet.create({
     width: 42,
     height: 58,
     borderRadius: 6,
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.surface,
     borderWidth: 1,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
     justifyContent: 'center',
     alignItems: 'center',
   },
   trumpCardPlaceholderText: {
-    color: '#64748b',
+    color: theme.mutedText,
     fontSize: 11,
   },
   feltCenterConsole: {
@@ -1051,7 +1073,7 @@ const styles = StyleSheet.create({
     zIndex: 20,
   },
   centerConsoleTitle: {
-    color: '#0f172a',
+    color: theme.text,
     fontSize: 16,
     fontWeight: '800',
     marginBottom: 8,
@@ -1069,24 +1091,24 @@ const styles = StyleSheet.create({
     minWidth: 52,
     paddingVertical: 5,
     paddingHorizontal: 8,
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.surface,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
   },
   bidderName: {
-    color: '#475569',
+    color: theme.subtleText,
     fontSize: 10,
     fontWeight: '600',
   },
   bidderBid: {
-    color: '#64748b',
+    color: theme.mutedText,
     fontSize: 15,
     fontWeight: '800',
     marginTop: 2,
   },
   bidderBidPlaced: {
-    color: '#15803d',
+    color: theme.hostBtn,
   },
   bidTensionBar: {
     flexDirection: 'row',
@@ -1100,15 +1122,15 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   bidTensionFight: {
-    backgroundColor: '#fef2f2',
-    borderColor: '#fca5a5',
+    backgroundColor: theme.dangerBg,
+    borderColor: theme.dangerBorder,
   },
   bidTensionYield: {
-    backgroundColor: '#f0fdf4',
-    borderColor: '#86efac',
+    backgroundColor: theme.successBg,
+    borderColor: theme.successBorder,
   },
   bidTensionText: {
-    color: '#0f172a',
+    color: theme.text,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1126,7 +1148,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   emptyTrickText: {
-    color: '#334155',
+    color: theme.subtleText,
     fontStyle: 'italic',
     fontSize: 12,
   },
@@ -1154,29 +1176,29 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   trickCardPlayer: {
-    color: '#334155',
+    color: theme.text,
     fontSize: 10,
     marginTop: 3,
     fontWeight: '700',
   },
   scoreTable: {
     width: '95%',
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.surface,
     borderRadius: 10,
     padding: 8,
     borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
     marginVertical: 6,
   },
   scoreTableHeader: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderColor: '#e0f2fe',
+    borderColor: theme.divider,
     paddingBottom: 4,
     marginBottom: 4,
   },
   scoreTableHeaderText: {
-    color: '#475569',
+    color: theme.mutedText,
     fontSize: 10,
     fontWeight: '700',
   },
@@ -1185,11 +1207,11 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   scoreTableCell: {
-    color: '#0f172a',
+    color: theme.text,
     fontSize: 11,
   },
   scoringSubtitle: {
-    color: '#0284c7',
+    color: theme.accent,
     fontWeight: '700',
     fontSize: 12,
     marginBottom: 8,
@@ -1200,20 +1222,20 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   finalScoreTitle: {
-    color: '#b45309',
+    color: theme.warnText,
     fontSize: 15,
     fontWeight: '800',
     marginBottom: 8,
     textAlign: 'center',
   },
   waitingText: {
-    color: '#475569',
+    color: theme.subtleText,
     fontSize: 11,
     fontStyle: 'italic',
     marginTop: 10,
   },
   countdownText: {
-    color: '#0284c7',
+    color: theme.accent,
     fontSize: 13,
     fontWeight: '700',
     textAlign: 'center',
@@ -1221,23 +1243,23 @@ const styles = StyleSheet.create({
   finalGameTitle: {
     fontSize: 24,
     fontWeight: '900',
-    color: '#b45309',
+    color: theme.warnText,
     marginBottom: 4,
     textAlign: 'center',
   },
   finalGameSubtitle: {
-    color: '#475569',
+    color: theme.subtleText,
     fontSize: 12,
     marginBottom: 12,
     textAlign: 'center',
   },
   leaderboardTable: {
     width: '95%',
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.surface,
     borderRadius: 12,
     padding: 12,
     borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
   },
   leaderboardRow: {
     flexDirection: 'row',
@@ -1245,7 +1267,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderColor: '#e0f2fe',
+    borderColor: theme.divider,
   },
   leaderboardLeft: {
     flexDirection: 'row',
@@ -1255,17 +1277,17 @@ const styles = StyleSheet.create({
   leaderboardMedal: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#475569',
+    color: theme.subtleText,
     width: 28,
     textAlign: 'center',
   },
   leaderboardName: {
-    color: '#0f172a',
+    color: theme.text,
     fontSize: 14,
     fontWeight: '700',
   },
   leaderboardScore: {
-    color: '#0284c7',
+    color: theme.accent,
     fontSize: 16,
     fontWeight: '800',
   },
@@ -1284,20 +1306,20 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   handHeaderTitle: {
-    color: '#0f172a',
+    color: theme.text,
     fontWeight: '800',
     fontSize: 15,
   },
   handStatsBadge: {
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.surface,
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: 8,
     borderWidth: 1.5,
-    borderColor: '#38bdf8',
+    borderColor: theme.accentStrong,
   },
   handStatsText: {
-    color: '#0284c7',
+    color: theme.accentStrong,
     fontSize: 13,
     fontWeight: '800',
   },
@@ -1311,40 +1333,40 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#fca5a5',
-    backgroundColor: '#fef2f2',
+    borderColor: theme.dangerBorder,
+    backgroundColor: theme.dangerBg,
   },
   exitPillText: {
-    color: '#dc2626',
+    color: theme.dangerText,
     fontWeight: '700',
     fontSize: 10,
   },
   exitModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    backgroundColor: theme.overlay,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
   },
   exitModalContent: {
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.card,
     borderRadius: 18,
     padding: 24,
     width: '100%',
     maxWidth: 340,
     borderWidth: 2,
-    borderColor: '#38bdf8',
+    borderColor: theme.cardBorder,
   },
   exitModalTitle: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#0f172a',
+    color: theme.text,
     marginBottom: 12,
     textAlign: 'center',
   },
   exitModalBody: {
     fontSize: 14,
-    color: '#475569',
+    color: theme.subtleText,
     marginBottom: 24,
     lineHeight: 20,
     textAlign: 'center',
@@ -1355,21 +1377,21 @@ const styles = StyleSheet.create({
   },
   exitModalCancelBtn: {
     flex: 1,
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.surface,
     borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    borderColor: theme.surfaceBorder,
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
   },
   exitModalCancelText: {
-    color: '#0369a1',
+    color: theme.mutedText,
     fontWeight: '700',
     fontSize: 14,
   },
   exitModalConfirmBtn: {
     flex: 1,
-    backgroundColor: '#ef4444',
+    backgroundColor: '#dc2626',
     paddingVertical: 12,
     borderRadius: 10,
     alignItems: 'center',
@@ -1380,39 +1402,39 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   bugModalContent: {
-    backgroundColor: '#ffffff',
+    backgroundColor: theme.card,
     borderRadius: 18,
     padding: 24,
     width: '100%',
     maxWidth: 360,
     borderWidth: 2,
-    borderColor: '#38bdf8',
+    borderColor: theme.cardBorder,
   },
   bugModalCaption: {
     fontSize: 12,
-    color: '#475569',
+    color: theme.mutedText,
     marginBottom: 16,
     textAlign: 'center',
   },
   bugTextInput: {
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.inputBg,
     borderRadius: 12,
     padding: 12,
-    color: '#0f172a',
+    color: theme.inputText,
     borderWidth: 1.5,
-    borderColor: '#bae6fd',
+    borderColor: theme.inputBorder,
     marginBottom: 12,
     textAlignVertical: 'top',
     minHeight: 100,
   },
   bugStatusText: {
     fontSize: 14,
-    color: '#15803d',
+    color: theme.hostBtn,
     marginBottom: 12,
     textAlign: 'center',
   },
   primaryButton: {
-    backgroundColor: '#22c55e',
+    backgroundColor: theme.hostBtn,
     paddingVertical: 10,
     paddingHorizontal: 22,
     borderRadius: 10,
@@ -1425,9 +1447,9 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   secondaryButton: {
-    backgroundColor: '#f0f9ff',
+    backgroundColor: theme.secondaryBtn,
     borderWidth: 1.5,
-    borderColor: '#0284c7',
+    borderColor: theme.secondaryBorder,
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 10,
@@ -1435,20 +1457,49 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   secondaryButtonText: {
-    color: '#0369a1',
+    color: theme.secondaryText,
     fontWeight: '700',
     fontSize: 13,
   },
-  saveHudButton: { borderColor: '#22c55e' },
+  saveHudButton: { borderColor: theme.hostBtn },
   saveHudButtonDim: { opacity: 0.55 },
   saveNoticeText: {
-    color: '#dc2626',
+    color: theme.dangerText,
     fontSize: 11,
     fontWeight: '700',
     textAlign: 'center',
     marginBottom: 6,
   },
-  saveNoticeSuccess: { color: '#15803d' },
+  saveNoticeSuccess: { color: theme.hostBtn },
+  takeOverBanner: {
+    backgroundColor: theme.heroBg,
+    borderWidth: 1.5,
+    borderColor: theme.heroBorder,
+    borderRadius: 12,
+    padding: 10,
+    marginBottom: 8,
+    gap: 8,
+    alignItems: 'center',
+  },
+  takeOverText: {
+    color: theme.heroSub,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  takeOverBtn: {
+    backgroundColor: theme.primaryBtn,
+    borderWidth: 1,
+    borderColor: theme.primaryBorder,
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+  },
+  takeOverBtnText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '800',
+  },
 });
 
 export default GameBoard;

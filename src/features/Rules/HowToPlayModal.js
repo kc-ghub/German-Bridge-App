@@ -1,7 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View, Modal, ScrollView, TouchableOpacity } from 'react-native';
+import { useTheme } from '../../theme/ThemeContext';
 
 export default function HowToPlayModal({ visible, onClose }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
   return (
     <Modal
       visible={visible}
@@ -12,9 +15,9 @@ export default function HowToPlayModal({ visible, onClose }) {
       <View style={styles.modalOverlay}>
         <View style={styles.rulesModalContent}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <Text style={{ fontSize: 18, fontWeight: '800', color: '#0f172a' }}>📖 How to Play</Text>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: theme.text }}>📖 How to Play</Text>
             <TouchableOpacity onPress={onClose} style={{ padding: 6 }}>
-              <Text style={{ color: '#475569', fontSize: 20, fontWeight: '700' }}>✕</Text>
+              <Text style={{ color: theme.mutedText, fontSize: 20, fontWeight: '700' }}>✕</Text>
             </TouchableOpacity>
           </View>
 
@@ -61,10 +64,10 @@ export default function HowToPlayModal({ visible, onClose }) {
           </ScrollView>
 
           <TouchableOpacity 
-            style={[styles.button, { marginTop: 14, backgroundColor: '#f0f9ff', borderWidth: 1.5, borderColor: '#0284c7', paddingVertical: 10 }]} 
+            style={[styles.button, { marginTop: 14, backgroundColor: theme.secondaryBtn, borderWidth: 1.5, borderColor: theme.secondaryBorder, paddingVertical: 10 }]} 
             onPress={onClose}
           >
-            <Text style={[styles.btnText, { color: '#0369a1' }]}>Close Rules</Text>
+            <Text style={[styles.btnText, { color: theme.secondaryText }]}>Close Rules</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -72,23 +75,23 @@ export default function HowToPlayModal({ visible, onClose }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (theme) => StyleSheet.create({
   modalOverlay: { 
     flex: 1, 
-    backgroundColor: 'rgba(15,23,42,0.55)', 
+    backgroundColor: theme.overlay, 
     justifyContent: 'center', 
     alignItems: 'center', 
     padding: 16 
   },
   rulesModalContent: { 
-    backgroundColor: '#ffffff', 
+    backgroundColor: theme.card, 
     borderRadius: 18, 
     padding: 16, 
     width: '100%', 
     maxWidth: 440, 
     maxHeight: '82%', 
     borderWidth: 2, 
-    borderColor: '#38bdf8' 
+    borderColor: theme.cardBorder 
   },
   section: {
     marginBottom: 16
@@ -96,12 +99,12 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0f172a',
+    color: theme.text,
     marginBottom: 6
   },
   sectionText: {
     fontSize: 14,
-    color: '#334155',
+    color: theme.subtleText,
     lineHeight: 20
   },
   button: {
