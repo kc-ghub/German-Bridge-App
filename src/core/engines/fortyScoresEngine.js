@@ -5,6 +5,7 @@
 import { ensureSeatNotPaused, isSeatPaused } from '../gamePause.js';
 
 export const SUITS = ['S', 'H', 'D', 'C'];
+export const SUIT_SYMBOL = { S: '♠', H: '♥', D: '♦', C: '♣' };
 export const LEVEL_ORDER = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
 export const JOKER_BIG = 'JOKER_BIG';
 export const JOKER_SMALL = 'JOKER_SMALL';

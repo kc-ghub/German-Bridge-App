@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import {
   PHASES,
+  SUIT_SYMBOL,
   TRUMP,
   teamOfSeat,
   partnerSeat,
@@ -32,8 +33,20 @@ import LanguageSwitcher from '../../i18n/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { FullscreenButton } from '../shared/FullscreenControl';
+import FortyFunLandscapeBoard from '../GameBoard/FortyFunLandscapeBoard';
 
-const SUIT_SYMBOL = { S: '♠', H: '♥', D: '♦', C: '♣' };
+const LAYOUT_STORAGE_KEY = 'forty_fun_layout_mode';
+
+const readInitialLayoutMode = () => {
+  if (typeof window === 'undefined' || !window.localStorage) return 'landscape';
+  try {
+    const saved = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
+    return saved === 'portrait' ? 'portrait' : 'landscape';
+  } catch {
+    return 'landscape';
+  }
+};
+
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
 export default function FortyScoresBoard({
@@ -75,6 +88,26 @@ export default function FortyScoresBoard({
   const [faultPreview, setFaultPreview] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [stallNow, setStallNow] = useState(Date.now());
+  const [layoutMode, setLayoutMode] = useState(readInitialLayoutMode);
+
+  const toggleLayoutMode = () => {
+    const next = layoutMode === 'landscape' ? 'portrait' : 'landscape';
+    setLayoutMode(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage?.setItem(LAYOUT_STORAGE_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+      if (next === 'landscape') {
+        try {
+          window.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
+        } catch {
+          // Ignore unsupported orientation lock
+        }
+      }
+    }
+  };
 
   const gs = currentRoom?.game_state || {};
   const pause = getPause(gs);
@@ -1069,8 +1102,83 @@ export default function FortyScoresBoard({
   const lastTrick = gs.lastTrick;
 
   return (
-    <View style={styles.board}>
-      <View style={styles.hud}>
+    <View style={layoutMode === 'landscape' ? styles.landscapeWrap : styles.board}>
+      {layoutMode === 'landscape' ? (
+        <FortyFunLandscapeBoard
+          currentRoom={currentRoom}
+          userId={userId}
+          players={players}
+          gs={gs}
+          phase={phase}
+          pause={pause}
+          mySeat={mySeat}
+          myTeam={myTeam}
+          bankerSeat={bankerSeat}
+          bankerTeam={bankerTeam}
+          attackerTeam={attackerTeam}
+          isHost={isHost}
+          isBanker={isBanker}
+          isAttacker={isAttacker}
+          isMySeatPaused={isMySeatPaused}
+          isMyTurn={isMyTurn}
+          nextToAct={nextToAct}
+          myHand={myHand}
+          played={played}
+          heldTrick={heldTrick}
+          faultPreview={faultPreview}
+          selected={selected}
+          eligibleIds={eligibleIds}
+          flipEligible={flipEligible}
+          flipSelected={flipSelected}
+          flipPending={flipPending}
+          flipSecondsLeft={flipSecondsLeft}
+          requiredLevel={requiredLevel}
+          selectionInfo={selectionInfo}
+          buriedCount={buriedCount}
+          buriedCardsCount={buriedCardsCount}
+          canViewBuried={canViewBuried}
+          activeTrickPoints={activeTrickPoints}
+          pendingCaller={pendingCaller}
+          canCallRevolution={canCallRevolution}
+          iAmPartnerOfCaller={iAmPartnerOfCaller}
+          scoringRevealed={scoringRevealed}
+          loading={loading}
+          canSaveGame={canSaveGame}
+          canTakeOverHost={canTakeOverHost}
+          onTakeOverHost={onTakeOverHost}
+          saveBusy={saveBusy}
+          saveNotice={saveNotice}
+          errorText={errorText}
+          isSoundMuted={isSoundMuted}
+          setIsSoundMuted={setIsSoundMuted}
+          onToggleCard={toggleCard}
+          onFlipTrump={handleFlipTrump}
+          onPlaySelected={() => commit((s) => playCards(s, mySeat, selected))}
+          onBurySelected={() => commit((s) => buryKitty(s, mySeat, selected))}
+          onResolveNoFlip={() => commit((s) => resolveNoFlip(s))}
+          onCallRevolution={() => commit((s) => callRevolution(s, mySeat))}
+          onAnswerRevolution={(approve) => commit((s) => answerRevolution(s, mySeat, approve))}
+          onBeginBurying={() => commit((s) => beginBurying(s))}
+          onMarkReady={() => commit((s) => markReadyForNextRound(s, userId))}
+          onStartNextHand={() => commit((s) => startNextHand(s))}
+          onSave={handleSave}
+          onPauseGame={onPauseGame}
+          onResumeGame={onResumeGame}
+          onLeaveTable={onLeaveTable}
+          onOpenRules={() => setShowRules(true)}
+          onOpenHistory={(tab = 'tricks') => {
+            setHistoryTab(tab);
+            setShowHistory(true);
+          }}
+          onOpenBuried={() => setShowBuried(true)}
+          onOpenExit={() => setShowExit(true)}
+          onToggleLayout={toggleLayoutMode}
+          playerName={playerName}
+          teamLabel={teamLabel}
+        />
+      ) : (
+        <>
+          <View style={styles.hud}>
         <View style={styles.hudRow}>
           <View style={styles.hudInfo}>
             <Text style={styles.hudTitle}>{t('game.hud.desk', { id: currentRoom?.id || '?' })}</Text>
@@ -1125,6 +1233,9 @@ export default function FortyScoresBoard({
           ) : null}
           <TouchableOpacity style={styles.hudButton} onPress={() => setShowRules(true)}>
             <Text style={styles.hudButtonText}>{t('board.rules')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.hudButton} onPress={toggleLayoutMode}>
+            <Text style={styles.hudButtonText}>🖥 {t('board.layout.landscape')}</Text>
           </TouchableOpacity>
         </View>
       </View>
@@ -1200,6 +1311,8 @@ export default function FortyScoresBoard({
           <Text style={styles.exitPillText}>✕ {t('board.exit')}</Text>
         </TouchableOpacity>
       </View>
+        </>
+      )}
 
       <Modal visible={showRules} transparent animationType="fade" onRequestClose={() => setShowRules(false)}>
         <View style={styles.modalOverlay}>
@@ -1423,6 +1536,10 @@ export default function FortyScoresBoard({
 }
 
 const createStyles = (theme) => StyleSheet.create({
+  landscapeWrap: {
+    width: '100%',
+    alignSelf: 'center',
+  },
   board: {
     backgroundColor: theme.card, borderRadius: 22, padding: 12, width: '100%',
     maxWidth: 480, alignSelf: 'center', borderWidth: 2, borderColor: theme.cardBorder,
