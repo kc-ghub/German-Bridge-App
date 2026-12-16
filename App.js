@@ -182,10 +182,40 @@ function AppContent() {
   const [authenticatedEmail, setAuthenticatedEmail] = useState('');
   const [memberStats, setMemberStats] = useState(EMPTY_PROFILE_STATS);
   const [memberStatsById, setMemberStatsById] = useState({});
-  const recordedMatchKeysRef = useRef(new Set());
-  const clientSessionIdRef = useRef(null);
-  const isEvictingRef = useRef(false);
+  const [recordedMatchKeysRef, clientSessionIdRef, isEvictingRef] = [
+    useRef(new Set()),
+    useRef(null),
+    useRef(false),
+  ];
   const [sessionClaimed, setSessionClaimed] = useState(false);
+  const [fortyLayoutMode, setFortyLayoutMode] = useState(() => {
+    if (typeof window === 'undefined' || !window.localStorage) return 'landscape';
+    try {
+      const saved = window.localStorage.getItem('forty_fun_layout_mode');
+      return saved === 'portrait' ? 'portrait' : 'landscape';
+    } catch {
+      return 'landscape';
+    }
+  });
+
+  const toggleFortyLayoutMode = () => {
+    const next = fortyLayoutMode === 'landscape' ? 'portrait' : 'landscape';
+    setFortyLayoutMode(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage?.setItem('forty_fun_layout_mode', next);
+      } catch {
+        // Ignore storage errors
+      }
+      if (next === 'landscape') {
+        try {
+          window.screen?.orientation?.lock?.('landscape')?.catch?.(() => {});
+        } catch {
+          // Ignore unsupported orientation lock
+        }
+      }
+    }
+  };
 
   const clearClientSessionId = () => {
     clientSessionIdRef.current = null;
@@ -2341,6 +2371,41 @@ function AppContent() {
     }
   };
 
+  const isFortyLandscapeActive = Boolean(
+    currentRoom
+    && currentRoom.status === 'playing'
+    && currentRoom.game_type === 'forty_scores'
+    && fortyLayoutMode === 'landscape',
+  );
+
+  if (isFortyLandscapeActive) {
+    return (
+      <ErrorBoundary>
+        <View style={[styles.landscapeFullBleed, { backgroundColor: theme.landscapeRailBg }]}>
+          <FortyScoresBoard
+            currentRoom={currentRoom}
+            userId={userId}
+            players={players}
+            loading={loading}
+            canSaveGame={canSaveGame}
+            canTakeOverHost={canTakeOverHost}
+            onTakeOverHost={handleTakeOverHost}
+            isSoundMuted={isSoundMuted}
+            setIsSoundMuted={setIsSoundMuted}
+            onSaveGame={handleSaveGame}
+            onCommit={handleFortyScoresCommit}
+            onPauseGame={handlePauseTable}
+            onResumeGame={handleResumeTable}
+            onLeaveTable={handleLeaveTable}
+            onExit={handleLeaveTable}
+            layoutMode={fortyLayoutMode}
+            onToggleLayout={toggleFortyLayoutMode}
+          />
+        </View>
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
     <ScrollView contentContainerStyle={[styles.container, { backgroundColor: theme.backdrop }]} keyboardShouldPersistTaps="handled">
@@ -2462,6 +2527,8 @@ function AppContent() {
             onResumeGame={handleResumeTable}
             onLeaveTable={handleLeaveTable}
             onExit={handleLeaveTable}
+            layoutMode={fortyLayoutMode}
+            onToggleLayout={toggleFortyLayoutMode}
           />
         ) : (
         <GameBoard
@@ -2509,6 +2576,7 @@ function AppContent() {
 
 const styles = StyleSheet.create({
   container: { flexGrow: 1, backgroundColor: '#0c4a6e', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  landscapeFullBleed: { flex: 1, width: '100%', height: '100%', padding: 0 },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowGap10: { flexDirection: 'row', gap: 10 },
   textCenter: { textAlign: 'center' },

@@ -55,9 +55,10 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   cardCompact: {
-    width: 80,
-    minHeight: 76,
-    paddingVertical: 4,
+    width: 72,
+    minHeight: 58,
+    paddingHorizontal: 5,
+    paddingVertical: 3,
   },
   label: {
     color: '#475569',
@@ -77,8 +78,8 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   suitCompact: {
-    fontSize: 24,
-    lineHeight: 26,
+    fontSize: 21,
+    lineHeight: 22,
   },
   level: {
     color: '#0F172A',

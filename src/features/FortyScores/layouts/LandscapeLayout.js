@@ -24,26 +24,18 @@ export default function LandscapeLayout({ vm, actions }) {
   const { theme } = useTheme();
   const { width, height } = useWindowDimensions();
   const isPortraitViewport = height > width;
-  const compactHeight = height < 440;
+  const compactHeight = height < 500;
   const flickAnim = useRef(new Animated.Value(0)).current;
-  const feltHeight = Math.max(
-    compactHeight ? 336 : 520,
-    Math.floor(height - (isPortraitViewport ? 72 : 28)),
-  );
-  const arenaHeight = Math.max(
-    compactHeight ? 136 : 210,
-    feltHeight - (compactHeight ? 192 : 268),
-  );
   const styles = useMemo(
-    () => createStyles(theme, compactHeight, width, feltHeight, arenaHeight),
-    [theme, compactHeight, width, feltHeight, arenaHeight],
+    () => createStyles(theme, compactHeight, width),
+    [theme, compactHeight, width],
   );
 
   const { gs, phase, t, myHand } = vm;
 
   // Spacious horizontal fan even with 16+ cards during burying.
-  const handCardWidth = myHand.length > 15 ? 46 : compactHeight ? 48 : 56;
-  const handCardHeight = myHand.length > 15 ? 66 : compactHeight ? 70 : 82;
+  const handCardWidth = myHand.length > 15 ? 44 : compactHeight ? 46 : 56;
+  const handCardHeight = myHand.length > 15 ? 58 : compactHeight ? 60 : 78;
   const sideAllowance = width < 720 ? 220 : 340;
   const availableHandWidth = Math.max(220, Math.min(width - sideAllowance, 860));
   const exposed = Math.max(
@@ -128,11 +120,16 @@ export default function LandscapeLayout({ vm, actions }) {
 
       <View style={styles.woodRail}>
         <View style={styles.felt}>
-          {/* Top Compact HUD */}
+          {/* Top Compact Single-Row HUD */}
           <View style={styles.topHud}>
-            <View style={styles.hudGroupLeft}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.hudScroll}
+              contentContainerStyle={styles.hudGroupLeft}
+            >
               <BoardControls ids={LANDSCAPE_PLACEMENT.topLeft} vm={vm} actions={actions} tone="landscape" />
-            </View>
+            </ScrollView>
             <View style={styles.hudGroupRight}>
               <View style={styles.scoreBadge}>
                 <Text style={styles.scoreRed}>
@@ -286,8 +283,8 @@ export default function LandscapeLayout({ vm, actions }) {
   );
 }
 
-const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => StyleSheet.create({
-  root: { width: '100%', alignSelf: 'stretch' },
+const createStyles = (theme, compactHeight, width) => StyleSheet.create({
+  root: { flex: 1, width: '100%', height: '100%', alignSelf: 'stretch' },
   rotateBanner: {
     backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1,
     borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, marginBottom: 6, alignItems: 'center',
@@ -304,33 +301,33 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
   disabled: { opacity: 0.45 },
 
   woodRail: {
+    flex: 1,
     backgroundColor: theme.landscapeRailBg,
-    borderRadius: 24,
-    padding: compactHeight ? 6 : 10,
+    borderRadius: 0,
+    padding: compactHeight ? 4 : 8,
     borderWidth: 2,
     borderColor: theme.landscapeRailBorder,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
   },
   felt: {
+    flex: 1,
+    overflow: 'hidden',
     backgroundColor: theme.landscapeFeltBg,
-    borderRadius: 18,
+    borderRadius: compactHeight ? 12 : 16,
     borderWidth: 2,
     borderColor: theme.landscapeFeltBorder,
-    paddingHorizontal: compactHeight ? 8 : 12,
-    paddingVertical: compactHeight ? 6 : 10,
-    height: feltHeight,
+    paddingHorizontal: compactHeight ? 6 : 12,
+    paddingVertical: compactHeight ? 4 : 8,
     justifyContent: 'space-between',
     position: 'relative',
   },
   topHud: {
+    flexShrink: 0,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    flexWrap: 'wrap', gap: 6, marginBottom: compactHeight ? 2 : 4,
+    flexWrap: 'nowrap', gap: 6, marginBottom: compactHeight ? 2 : 4,
   },
-  hudGroupLeft: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 },
-  hudGroupRight: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  hudScroll: { flexShrink: 1 },
+  hudGroupLeft: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  hudGroupRight: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 5 },
   scoreBadge: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: theme.landscapeHudBg,
     borderRadius: 9, paddingHorizontal: 8, paddingVertical: 4, gap: 5,
@@ -356,6 +353,7 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
   errorToastText: { color: '#FEF2F2', fontSize: 11, fontWeight: '700' },
 
   northRow: {
+    flexShrink: 0,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: compactHeight ? 2 : 4,
   },
@@ -364,15 +362,17 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
   northRight: { flex: 1, alignItems: 'flex-end', justifyContent: 'center' },
 
   arenaRow: {
+    flex: 1,
+    minHeight: 0,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    height: arenaHeight, gap: 6,
+    gap: 6,
   },
-  sideCol: { width: width < 720 ? 116 : 156, alignItems: 'center', justifyContent: 'center' },
+  sideCol: { width: width < 720 ? 114 : 156, alignItems: 'center', justifyContent: 'center' },
   centerArena: {
-    flex: 1, height: arenaHeight - 4, borderRadius: 16,
+    flex: 1, height: '100%', minHeight: 0, borderRadius: 16,
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
     backgroundColor: 'rgba(0, 0, 0, 0.14)', alignItems: 'center',
-    justifyContent: 'center', padding: 6, position: 'relative',
+    justifyContent: 'center', padding: 4, position: 'relative',
   },
   centerWatermarkWrap: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   watermarkTitle: {
@@ -384,14 +384,14 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
     marginTop: 2, textAlign: 'center',
   },
   dropCross: { width: '100%', height: '100%', justifyContent: 'space-between', alignItems: 'center' },
-  dropNorth: { height: compactHeight ? 42 : 60, justifyContent: 'center', alignItems: 'center' },
+  dropNorth: { flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center' },
   dropMiddleRow: {
-    width: '100%', height: compactHeight ? 44 : 62, flexDirection: 'row',
+    width: '100%', flex: 1, minHeight: 0, flexDirection: 'row',
     justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 6,
   },
-  dropWest: { height: compactHeight ? 42 : 60, justifyContent: 'center', alignItems: 'flex-start' },
-  dropEast: { height: compactHeight ? 42 : 60, justifyContent: 'center', alignItems: 'flex-end' },
-  dropSouth: { height: compactHeight ? 42 : 60, justifyContent: 'center', alignItems: 'center' },
+  dropWest: { flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'flex-start' },
+  dropEast: { flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'flex-end' },
+  dropSouth: { flex: 1, minHeight: 0, justifyContent: 'center', alignItems: 'center' },
   dropSlotInner: { alignItems: 'center', justifyContent: 'center' },
   dropCardsRow: { flexDirection: 'row', alignItems: 'center' },
   noticeOverlay: {
@@ -400,9 +400,9 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
   },
   overlayWrap: { width: '100%', alignItems: 'center', justifyContent: 'center', zIndex: 10 },
 
-  southArea: { marginTop: compactHeight ? 2 : 4 },
+  southArea: { flexShrink: 0, marginTop: compactHeight ? 2 : 4 },
   actionRow: {
-    height: compactHeight ? 34 : 38, flexDirection: 'row', alignItems: 'center',
+    height: compactHeight ? 28 : 36, flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', gap: 10, marginBottom: 2,
   },
   handLine: {
@@ -414,8 +414,8 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
   handSideLeft: {
     alignItems: 'flex-start',
     justifyContent: 'flex-end',
-    gap: 3,
-    paddingBottom: 4,
+    gap: 2,
+    paddingBottom: 2,
     maxWidth: width < 720 ? 140 : 210,
   },
   handSideRight: {
@@ -423,11 +423,11 @@ const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => S
     alignItems: 'center',
     justifyContent: 'flex-end',
     gap: 6,
-    paddingBottom: 6,
+    paddingBottom: 4,
   },
-  handScroll: { flex: 1, maxHeight: compactHeight ? 100 : 114 },
+  handScroll: { flex: 1, maxHeight: compactHeight ? 82 : 106 },
   handScrollContent: {
-    flexGrow: 1, justifyContent: 'center', paddingTop: 22, paddingBottom: 4, paddingHorizontal: 6,
+    flexGrow: 1, justifyContent: 'center', paddingTop: compactHeight ? 16 : 20, paddingBottom: 2, paddingHorizontal: 6,
   },
   handRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' },
   handCountMeta: { color: '#CBD5E1', fontSize: 10, fontWeight: '700' },

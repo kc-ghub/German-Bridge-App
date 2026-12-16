@@ -62,6 +62,8 @@ export default function useFortyFunController({
   onResumeGame,
   onLeaveTable,
   onExit,
+  layoutMode: controlledLayoutMode,
+  onToggleLayout,
 }) {
   const { t, language } = useLanguage();
 
@@ -82,11 +84,16 @@ export default function useFortyFunController({
   const [faultPreview, setFaultPreview] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [stallNow, setStallNow] = useState(Date.now());
-  const [layoutMode, setLayoutMode] = useState(readInitialLayoutMode);
+  const [internalLayoutMode, setInternalLayoutMode] = useState(readInitialLayoutMode);
+  const layoutMode = controlledLayoutMode || internalLayoutMode;
 
   const toggleLayoutMode = () => {
+    if (onToggleLayout) {
+      onToggleLayout();
+      return;
+    }
     const next = layoutMode === 'landscape' ? 'portrait' : 'landscape';
-    setLayoutMode(next);
+    setInternalLayoutMode(next);
     if (typeof window !== 'undefined') {
       try {
         window.localStorage?.setItem(LAYOUT_STORAGE_KEY, next);
