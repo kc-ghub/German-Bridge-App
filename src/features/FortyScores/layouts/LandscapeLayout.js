@@ -26,14 +26,26 @@ export default function LandscapeLayout({ vm, actions }) {
   const isPortraitViewport = height > width;
   const compactHeight = height < 440;
   const flickAnim = useRef(new Animated.Value(0)).current;
-  const styles = useMemo(() => createStyles(theme, compactHeight, width), [theme, compactHeight, width]);
+  const feltHeight = Math.max(
+    compactHeight ? 336 : 520,
+    Math.floor(height - (isPortraitViewport ? 72 : 28)),
+  );
+  const arenaHeight = Math.max(
+    compactHeight ? 136 : 210,
+    feltHeight - (compactHeight ? 192 : 268),
+  );
+  const styles = useMemo(
+    () => createStyles(theme, compactHeight, width, feltHeight, arenaHeight),
+    [theme, compactHeight, width, feltHeight, arenaHeight],
+  );
 
   const { gs, phase, t, myHand } = vm;
 
   // Spacious horizontal fan even with 16+ cards during burying.
   const handCardWidth = myHand.length > 15 ? 46 : compactHeight ? 48 : 56;
   const handCardHeight = myHand.length > 15 ? 66 : compactHeight ? 70 : 82;
-  const availableHandWidth = Math.max(260, Math.min(width - 48, 860));
+  const sideAllowance = width < 720 ? 220 : 340;
+  const availableHandWidth = Math.max(220, Math.min(width - sideAllowance, 860));
   const exposed = Math.max(
     18,
     Math.min(44, Math.floor((availableHandWidth - handCardWidth) / Math.max(1, myHand.length - 1))),
@@ -202,7 +214,7 @@ export default function LandscapeLayout({ vm, actions }) {
             </View>
           </View>
 
-          {/* South Area: Fixed-height Action + Selection Hint + Horizontal Hand + Bottom Bar */}
+          {/* South Area: Fixed-height Action + Hand Row (Player Info | Cards | Sound & Buried) */}
           <View style={styles.southArea}>
             <View style={styles.actionRow}>
               <PrimaryAction
@@ -214,55 +226,56 @@ export default function LandscapeLayout({ vm, actions }) {
               <SelectionHint vm={vm} onDark />
             </View>
 
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.handScrollContent}
-              style={styles.handScroll}
-            >
-              <View style={styles.handRow}>
-                {myHand.map((card, idx) => {
-                  const isSelected = vm.selected.includes(card.id);
-                  const gap = idx === vm.firstSideIndex && vm.firstSideIndex > 0;
-                  return (
-                    <AnimatedHandCard
-                      key={card.id}
-                      isSelected={isSelected}
-                      flickAnim={flickAnim}
-                      style={{
-                        marginLeft: idx === 0 ? 0 : (gap ? 10 : overlap),
-                        zIndex: isSelected ? 99 : idx + 1,
-                      }}
-                    >
-                      <FortyCard
-                        card={card}
-                        size="hand"
-                        cardWidth={handCardWidth}
-                        cardHeight={handCardHeight}
-                        compact={compactHeight || myHand.length > 15}
-                        selectable={!vm.isMySeatPaused}
-                        isSelected={isSelected}
-                        isTrump={vm.isTrumpCard(card)}
-                        isEligible={vm.eligibleIds.has(card.id)}
-                        language={vm.language}
-                        trumpTagText={t('board.trumpTag')}
-                        onPress={actions.toggleCard}
-                      />
-                    </AnimatedHandCard>
-                  );
-                })}
-              </View>
-            </ScrollView>
-
-            <View style={styles.bottomBar}>
-              <View style={styles.bottomBarLeft}>
+            <View style={styles.handLine}>
+              <View style={styles.handSideLeft}>
                 <SeatPod seat={vm.seatFor('south')} vm={vm} variant="landscape" />
                 <Text style={styles.handCountMeta}>
                   {t('game.hand.title')} ({myHand.length})
                   {gs.dealtCount != null && gs.dealtCount < 48 ? ` • ${gs.dealtCount}/48` : ''}
                 </Text>
               </View>
-              <View style={styles.bottomBarRight}>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.handScrollContent}
+                style={styles.handScroll}
+              >
+                <View style={styles.handRow}>
+                  {myHand.map((card, idx) => {
+                    const isSelected = vm.selected.includes(card.id);
+                    const gap = idx === vm.firstSideIndex && vm.firstSideIndex > 0;
+                    return (
+                      <AnimatedHandCard
+                        key={card.id}
+                        isSelected={isSelected}
+                        flickAnim={flickAnim}
+                        style={{
+                          marginLeft: idx === 0 ? 0 : (gap ? 10 : overlap),
+                          zIndex: isSelected ? 99 : idx + 1,
+                        }}
+                      >
+                        <FortyCard
+                          card={card}
+                          size="hand"
+                          cardWidth={handCardWidth}
+                          cardHeight={handCardHeight}
+                          compact={compactHeight || myHand.length > 15}
+                          selectable={!vm.isMySeatPaused}
+                          isSelected={isSelected}
+                          isTrump={vm.isTrumpCard(card)}
+                          isEligible={vm.eligibleIds.has(card.id)}
+                          language={vm.language}
+                          trumpTagText={t('board.trumpTag')}
+                          onPress={actions.toggleCard}
+                        />
+                      </AnimatedHandCard>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+
+              <View style={styles.handSideRight}>
                 <BoardControls ids={LANDSCAPE_PLACEMENT.bottomRight} vm={vm} actions={actions} tone="landscape" />
               </View>
             </View>
@@ -273,8 +286,8 @@ export default function LandscapeLayout({ vm, actions }) {
   );
 }
 
-const createStyles = (theme, compactHeight, width) => StyleSheet.create({
-  root: { width: '100%', maxWidth: 1180, alignSelf: 'center' },
+const createStyles = (theme, compactHeight, width, feltHeight, arenaHeight) => StyleSheet.create({
+  root: { width: '100%', alignSelf: 'stretch' },
   rotateBanner: {
     backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1,
     borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, marginBottom: 6, alignItems: 'center',
@@ -308,7 +321,7 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
     borderColor: theme.landscapeFeltBorder,
     paddingHorizontal: compactHeight ? 8 : 12,
     paddingVertical: compactHeight ? 6 : 10,
-    height: compactHeight ? 372 : 572,
+    height: feltHeight,
     justifyContent: 'space-between',
     position: 'relative',
   },
@@ -352,11 +365,11 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
 
   arenaRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    height: compactHeight ? 148 : 228, gap: 6,
+    height: arenaHeight, gap: 6,
   },
-  sideCol: { width: width < 720 ? 110 : 146, alignItems: 'center', justifyContent: 'center' },
+  sideCol: { width: width < 720 ? 116 : 156, alignItems: 'center', justifyContent: 'center' },
   centerArena: {
-    flex: 1, height: compactHeight ? 144 : 224, borderRadius: 16,
+    flex: 1, height: arenaHeight - 4, borderRadius: 16,
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
     backgroundColor: 'rgba(0, 0, 0, 0.14)', alignItems: 'center',
     justifyContent: 'center', padding: 6, position: 'relative',
@@ -392,16 +405,30 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
     height: compactHeight ? 34 : 38, flexDirection: 'row', alignItems: 'center',
     justifyContent: 'center', gap: 10, marginBottom: 2,
   },
-  handScroll: { maxHeight: compactHeight ? 100 : 114 },
+  handLine: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  handSideLeft: {
+    alignItems: 'flex-start',
+    justifyContent: 'flex-end',
+    gap: 3,
+    paddingBottom: 4,
+    maxWidth: width < 720 ? 140 : 210,
+  },
+  handSideRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+    paddingBottom: 6,
+  },
+  handScroll: { flex: 1, maxHeight: compactHeight ? 100 : 114 },
   handScrollContent: {
-    flexGrow: 1, justifyContent: 'center', paddingTop: 22, paddingBottom: 4, paddingHorizontal: 8,
+    flexGrow: 1, justifyContent: 'center', paddingTop: 22, paddingBottom: 4, paddingHorizontal: 6,
   },
   handRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' },
-  bottomBar: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    marginTop: 4, gap: 8,
-  },
-  bottomBarLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  handCountMeta: { color: '#CBD5E1', fontSize: 11, fontWeight: '700' },
-  bottomBarRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  handCountMeta: { color: '#CBD5E1', fontSize: 10, fontWeight: '700' },
 });

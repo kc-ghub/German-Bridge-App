@@ -88,29 +88,33 @@ export default function FortyModals({ vm, actions, ui }) {
             <Text style={styles.modalTitle}>{t('board.kittyRevealTitle')}</Text>
             <Text style={styles.centerHint}>{t('board.kittyRevealHint')}</Text>
             <View style={styles.kittyRevealRow}>
-              {(gs.kittyReveal?.cards || []).slice(0, (gs.kittyRevealIndex || 0) + 1).map((card, idx) => {
-                const isDeciding = card.id === gs.kittyReveal?.decidingCardId;
-                return (
-                  <Animated.View
-                    key={card.id}
-                    style={[
-                      styles.kittyRevealCard,
-                      isDeciding && styles.kittyRevealDeciding,
-                      isDeciding && !gs.kittyRevealDone && {
-                        opacity: vm.kittyFlash,
-                        transform: [{
-                          scale: vm.kittyFlash.interpolate({
-                            inputRange: [0.5, 1],
-                            outputRange: [1.08, 1],
-                          }),
-                        }],
-                      },
-                    ]}
-                  >
-                    {renderModalCard(card, idx, false)}
-                  </Animated.View>
-                );
-              })}
+              {(() => {
+                const total = gs.kittyReveal?.cards?.length || 0;
+                const decidingVisible = total > 0 && (gs.kittyRevealIndex ?? 0) >= total - 1;
+                return (gs.kittyReveal?.cards || []).slice(0, (gs.kittyRevealIndex || 0) + 1).map((card, idx) => {
+                  const isDeciding = decidingVisible && card.id === gs.kittyReveal?.decidingCardId;
+                  return (
+                    <Animated.View
+                      key={card.id}
+                      style={[
+                        styles.kittyRevealCard,
+                        isDeciding && styles.kittyRevealDeciding,
+                        isDeciding && !gs.kittyRevealDone && {
+                          opacity: vm.kittyFlash,
+                          transform: [{
+                            scale: vm.kittyFlash.interpolate({
+                              inputRange: [0.5, 1],
+                              outputRange: [1.08, 1],
+                            }),
+                          }],
+                        },
+                      ]}
+                    >
+                      {renderModalCard(card, idx, false)}
+                    </Animated.View>
+                  );
+                });
+              })()}
             </View>
             {(() => {
               const total = gs.kittyReveal?.cards?.length || 0;

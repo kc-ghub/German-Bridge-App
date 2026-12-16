@@ -1065,8 +1065,23 @@ test('kitty reveal falls back to the first card when no non-joker is present', (
 
   resolveNoFlip(state);
   eq(state.phase, PHASES.KITTY_REVEAL);
-  eq(state.kittyReveal.cards.length, 1);
+  eq(state.kittyReveal.cards.length, 2, 'reveals all kitty cards when no level card exists');
   eq(state.kittyReveal.decidingCardId, state.kittyReveal.cards[0].id);
+});
+
+test('kitty reveal shows all 6 cards when no level card is present', () => {
+  const state = createHandState({
+    isOpenBanker: false,
+    bankerSeat: 1,
+    teams: { A: { level: '7' }, B: { level: '5' } },
+    kitty: [c('D', '4'), c('S', '9'), c('H', '10'), c('S', 'A'), c('C', '3'), c('D', '6')],
+  });
+
+  resolveNoFlip(state);
+  eq(state.phase, PHASES.KITTY_REVEAL);
+  eq(state.kittyReveal.cards.length, 6, 'all 6 cards must be shown when no 7 is in kitty');
+  eq(state.kittyReveal.decidingCardId, 'S-A', 'highest card S-A still decides trump');
+  eq(state.trumpSuit, 'S');
 });
 
 test('kitty reveal is held while paused', () => {

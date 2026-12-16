@@ -574,8 +574,9 @@ function findKittyTrumpSuit(state, levelRank) {
   let decidingIndex = state.kitty.findIndex(
     (card) => !isJoker(card) && card.rank === levelRank,
   );
+  const foundLevelCard = decidingIndex !== -1;
 
-  if (decidingIndex === -1) {
+  if (!foundLevelCard) {
     let bestValue = -1;
     for (let index = 0; index < state.kitty.length; index += 1) {
       const card = state.kitty[index];
@@ -588,13 +589,18 @@ function findKittyTrumpSuit(state, levelRank) {
   }
 
   if (decidingIndex === -1 && state.kitty.length > 0) {
-    // No level card or non-joker fallback: at least reveal the first kitty card.
+    // No level card or non-joker fallback: at least reveal all kitty cards and pick first.
     decidingIndex = 0;
   }
 
   if (decidingIndex === -1) return { suit: null, decidingIndex: -1, cards: [] };
 
-  const cards = state.kitty.slice(0, decidingIndex + 1).map((card) => ({
+  // Stop early only when a playing-rank (level) card is hit; otherwise reveal every kitty card
+  // so all players can confirm no later card is a level card or higher rank.
+  const revealSlice = foundLevelCard
+    ? state.kitty.slice(0, decidingIndex + 1)
+    : state.kitty;
+  const cards = revealSlice.map((card) => ({
     ...card,
     revealed: true,
   }));

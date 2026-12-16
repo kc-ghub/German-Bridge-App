@@ -20,8 +20,16 @@ export default function SeatPod({
   const isRedTeam = info.team === 'A';
   const levelText = `${info.teamLabel} · ${vm.t('board.levelShort', { level: info.teamLevel })}`;
 
+  const wrapBankerFrame = (node) => (
+    info.isBanker ? (
+      <View style={[styles.bankerFrame, variant === 'landscapeSide' && styles.landscapeSide]}>
+        {node}
+      </View>
+    ) : node
+  );
+
   if (!isLandscape) {
-    return (
+    return wrapBankerFrame(
       <View
         style={[
           styles.portraitPod,
@@ -43,11 +51,11 @@ export default function SeatPod({
           {info.isTableHost ? <Text style={styles.hostBadge}>🏠 {vm.t('board.host')}</Text> : null}
           {info.isPaused ? <Text style={styles.pausedText}>⏸ {vm.t('pause.short')}</Text> : null}
         </View>
-      </View>
+      </View>,
     );
   }
 
-  return (
+  return wrapBankerFrame(
     <View
       style={[
         styles.landscapePod,
@@ -83,12 +91,24 @@ export default function SeatPod({
           ) : null}
         </View>
       </View>
-    </View>
+    </View>,
   );
 }
 
 const createStyles = (theme) => StyleSheet.create({
   empty: { width: 88, minHeight: 44 },
+  bankerFrame: {
+    borderWidth: 2,
+    borderColor: '#FACC15',
+    backgroundColor: 'rgba(250, 204, 21, 0.18)',
+    borderRadius: 15,
+    padding: 3,
+    shadowColor: '#FACC15',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.45,
+    shadowRadius: 6,
+    elevation: 5,
+  },
   portraitPod: {
     backgroundColor: theme.surface,
     borderWidth: 1,
