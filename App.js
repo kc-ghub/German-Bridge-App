@@ -2378,10 +2378,18 @@ function AppContent() {
     && fortyLayoutMode === 'landscape',
   );
 
+  // Paint html/body behind iOS safe-area insets so zero white strips appear.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const bg = isFortyLandscapeActive ? theme.landscapeFeltBg : theme.backdrop;
+    document.documentElement.style.backgroundColor = bg;
+    document.body.style.backgroundColor = bg;
+  }, [isFortyLandscapeActive, theme.landscapeFeltBg, theme.backdrop]);
+
   if (isFortyLandscapeActive) {
     return (
       <ErrorBoundary>
-        <View style={[styles.landscapeFullBleed, { backgroundColor: theme.landscapeRailBg }]}>
+        <View style={[styles.landscapeFullBleed, { backgroundColor: theme.landscapeFeltBg }]}>
           <FortyScoresBoard
             currentRoom={currentRoom}
             userId={userId}

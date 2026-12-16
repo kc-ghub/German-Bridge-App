@@ -35,7 +35,8 @@ export default function BoardControls({
     const isDisabled = Boolean(control.disabled?.(vm));
     const isActive = Boolean(control.active?.(vm));
     const isHighlight = Boolean(control.highlight);
-    const isExitBottom = tone === 'portrait' && id === 'exit';
+    const isExit = id === 'exit';
+    const isExitBottom = tone === 'portrait' && isExit;
 
     // Avoid duplicating an emoji if the translation string already starts with one (e.g. '💾 Save').
     const text = label
@@ -47,6 +48,7 @@ export default function BoardControls({
         key={id}
         style={[
           isExitBottom ? styles.exitPill : styles.button,
+          isExit && tone === 'landscape' && styles.buttonExit,
           isActive && styles.buttonActive,
           isHighlight && tone === 'landscape' && styles.buttonHighlight,
           isDisabled && styles.disabled,
@@ -57,6 +59,7 @@ export default function BoardControls({
         <Text
           style={[
             isExitBottom ? styles.exitPillText : styles.buttonText,
+            isExit && tone === 'landscape' && styles.buttonExitText,
             isHighlight && tone === 'landscape' && styles.buttonHighlightText,
           ]}
         >
@@ -74,9 +77,16 @@ const createStyles = (theme, tone) => {
       backgroundColor: isLandscape ? theme.landscapeHudBg : theme.hudButton,
       borderWidth: 1,
       borderColor: isLandscape ? theme.landscapeHudBorder : theme.hudButtonBorder,
-      borderRadius: isLandscape ? 9 : 8,
-      paddingHorizontal: isLandscape ? 8 : 9,
+      borderRadius: isLandscape ? 8 : 8,
+      paddingHorizontal: isLandscape ? 6 : 9,
       paddingVertical: isLandscape ? 4 : 5,
+    },
+    buttonExit: {
+      backgroundColor: '#7F1D1D',
+      borderColor: '#EF4444',
+    },
+    buttonExitText: {
+      color: '#FECACA',
     },
     buttonActive: {
       backgroundColor: isLandscape ? '#B45309' : theme.podPausedBg,
@@ -88,7 +98,7 @@ const createStyles = (theme, tone) => {
     },
     buttonText: {
       color: isLandscape ? theme.landscapeHudText : theme.hudButtonText,
-      fontSize: 11,
+      fontSize: isLandscape ? 10.5 : 11,
       fontWeight: '700',
     },
     buttonHighlightText: {

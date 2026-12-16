@@ -99,7 +99,7 @@ export const translations = {
     'board.layout.portrait': 'Portrait',
     'board.layout.landscape': 'Landscape',
     'board.layout.rotateHint': 'Rotate phone to landscape for the best table view',
-    'board.exit': 'Exit Game Table',
+    'board.exit': 'Exit Game',
     'board.flip': 'Flip Trump (亮主)',
     'board.flipTrump': 'Flip Trump (亮主)',
     'board.flipHint': 'Tap a {{rank}} card to declare trump.',
