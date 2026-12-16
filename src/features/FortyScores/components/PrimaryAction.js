@@ -1,0 +1,95 @@
+// src/features/FortyScores/components/PrimaryAction.js
+// Unified primary floating action button: Flip Trump, Bury 6 Cards, or Play Selected.
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { PHASES } from '../../../core/engines/fortyScoresEngine.js';
+import { useTheme } from '../../../theme/ThemeContext';
+
+export default function PrimaryAction({ vm, actions, tone = 'portrait', onBeforeCommit }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme, tone), [theme, tone]);
+
+  if (vm.mySeat == null) return null;
+
+  const fire = (fn) => {
+    if (onBeforeCommit) onBeforeCommit(fn);
+    else fn();
+  };
+
+  if (
+    (vm.phase === PHASES.DEALING || vm.phase === PHASES.TRUMP_FLIP)
+    && !vm.gs.trumpSuit
+    && vm.flipEligible.length > 0
+  ) {
+    const disabled = !vm.flipSelected || vm.flipPending || vm.isMySeatPaused;
+    return (
+      <TouchableOpacity
+        style={[styles.btn, disabled && styles.disabled]}
+        disabled={disabled}
+        onPress={actions.flipTrump}
+        hitSlop={{ top: 10, bottom: 10, left: 14, right: 14 }}
+      >
+        <Text style={styles.text}>{vm.t('board.flipTrump')}</Text>
+      </TouchableOpacity>
+    );
+  }
+
+  if (vm.phase === PHASES.BURYING && vm.isBanker) {
+    const disabled = vm.selected.length !== 6 || vm.isMySeatPaused || vm.busy;
+    return (
+      <TouchableOpacity
+        style={[styles.btn, disabled && styles.disabled]}
+        disabled={disabled}
+        onPress={() => fire(actions.burySelected)}
+      >
+        <Text style={styles.text}>{vm.t('board.buryCount', { count: vm.selected.length })}</Text>
+      </TouchableOpacity>
+    );
+  }
+
+  if (vm.phase === PHASES.PLAYING && vm.isMyTurn) {
+    const disabled = vm.selected.length === 0 || !vm.selectionInfo.valid || vm.loading || vm.busy;
+    return (
+      <TouchableOpacity
+        style={[styles.btn, disabled && styles.disabled]}
+        disabled={disabled}
+        onPress={() => fire(actions.playSelected)}
+      >
+        <Text style={styles.text}>{vm.t('board.playSelected')}</Text>
+      </TouchableOpacity>
+    );
+  }
+
+  return null;
+}
+
+const createStyles = (theme, tone) => {
+  const isLandscape = tone === 'landscape';
+  return StyleSheet.create({
+    btn: {
+      backgroundColor: isLandscape ? '#F59E0B' : theme.primaryBtn,
+      borderWidth: 1.5,
+      borderColor: isLandscape ? '#FEF08A' : theme.primaryBorder,
+      borderRadius: isLandscape ? 999 : 12,
+      paddingVertical: isLandscape ? 6 : 10,
+      paddingHorizontal: isLandscape ? 20 : 22,
+      minHeight: isLandscape ? 32 : 44,
+      minWidth: isLandscape ? 140 : 180,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: 0.3,
+      shadowRadius: 5,
+      elevation: 6,
+    },
+    text: {
+      color: isLandscape ? '#111827' : '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '900',
+    },
+    disabled: {
+      opacity: 0.45,
+    },
+  });
+};

@@ -1,0 +1,115 @@
+// src/features/FortyScores/components/BoardControls.js
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { BOARD_CONTROL_MAP } from '../boardControls';
+import LanguageSwitcher from '../../../i18n/LanguageSwitcher';
+import { FullscreenButton } from '../../shared/FullscreenControl';
+import { useTheme } from '../../../theme/ThemeContext';
+
+const resolveValue = (value, vm) => (typeof value === 'function' ? value(vm) : value);
+
+export default function BoardControls({
+  ids,
+  vm,
+  actions,
+  tone = 'portrait',
+}) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme, tone), [theme, tone]);
+
+  return (ids || []).map((id) => {
+    const control = BOARD_CONTROL_MAP[id];
+    if (!control) return null;
+    if (control.visible && !control.visible(vm)) return null;
+
+    if (control.component === 'LanguageSwitcher') {
+      return <LanguageSwitcher key={id} compact />;
+    }
+    if (control.component === 'FullscreenButton') {
+      return <FullscreenButton key={id} compact />;
+    }
+
+    const icon = resolveValue(control.icon, vm);
+    const labelKey = resolveValue(control.labelKey, vm);
+    const label = labelKey ? vm.t(labelKey) : '';
+    const isDisabled = Boolean(control.disabled?.(vm));
+    const isActive = Boolean(control.active?.(vm));
+    const isHighlight = Boolean(control.highlight);
+    const isExitBottom = tone === 'portrait' && id === 'exit';
+
+    // Avoid duplicating an emoji if the translation string already starts with one (e.g. '💾 Save').
+    const text = label
+      ? (icon && !label.startsWith(icon) ? `${icon} ${label}` : label)
+      : (icon || '');
+
+    return (
+      <TouchableOpacity
+        key={id}
+        style={[
+          isExitBottom ? styles.exitPill : styles.button,
+          isActive && styles.buttonActive,
+          isHighlight && tone === 'landscape' && styles.buttonHighlight,
+          isDisabled && styles.disabled,
+        ]}
+        disabled={isDisabled}
+        onPress={() => control.onPress?.(actions, vm)}
+      >
+        <Text
+          style={[
+            isExitBottom ? styles.exitPillText : styles.buttonText,
+            isHighlight && tone === 'landscape' && styles.buttonHighlightText,
+          ]}
+        >
+          {text}
+        </Text>
+      </TouchableOpacity>
+    );
+  });
+}
+
+const createStyles = (theme, tone) => {
+  const isLandscape = tone === 'landscape';
+  return StyleSheet.create({
+    button: {
+      backgroundColor: isLandscape ? theme.landscapeHudBg : theme.hudButton,
+      borderWidth: 1,
+      borderColor: isLandscape ? theme.landscapeHudBorder : theme.hudButtonBorder,
+      borderRadius: isLandscape ? 9 : 8,
+      paddingHorizontal: isLandscape ? 8 : 9,
+      paddingVertical: isLandscape ? 4 : 5,
+    },
+    buttonActive: {
+      backgroundColor: isLandscape ? '#B45309' : theme.podPausedBg,
+      borderColor: '#F59E0B',
+    },
+    buttonHighlight: {
+      backgroundColor: theme.accent,
+      borderColor: theme.accentStrong,
+    },
+    buttonText: {
+      color: isLandscape ? theme.landscapeHudText : theme.hudButtonText,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    buttonHighlightText: {
+      color: '#FFFFFF',
+      fontWeight: '800',
+    },
+    exitPill: {
+      borderWidth: 1,
+      borderColor: theme.dangerBorder,
+      backgroundColor: theme.dangerBg,
+      borderRadius: 999,
+      paddingVertical: 7,
+      paddingHorizontal: 16,
+    },
+    exitPillText: {
+      color: theme.dangerText,
+      fontSize: 11,
+      fontWeight: '800',
+    },
+    disabled: {
+      opacity: 0.45,
+    },
+  });
+};

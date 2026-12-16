@@ -1,0 +1,271 @@
+// src/features/FortyScores/layouts/PortraitLayout.js
+// Thin Portrait layout shell for 40 Fun — arranges shared components only.
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { PHASES, SUIT_SYMBOL } from '../../../core/engines/fortyScoresEngine.js';
+import { useTheme } from '../../../theme/ThemeContext';
+import { PORTRAIT_PLACEMENT } from '../boardControls';
+import BoardControls from '../components/BoardControls';
+import FortyCard from '../components/FortyCard';
+import PhasePanel from '../components/PhasePanel';
+import PrimaryAction from '../components/PrimaryAction';
+import SeatPod from '../components/SeatPod';
+import SelectionHint from '../components/SelectionHint';
+import TableNotice from '../components/TableNotice';
+import TrumpCard from '../components/TrumpCard';
+
+export default function PortraitLayout({ vm, actions }) {
+  const { theme } = useTheme();
+  const styles = useMemo(() => createStyles(theme), [theme]);
+  const { width } = useWindowDimensions();
+  const { gs, phase, t, myHand } = vm;
+
+  const handCardWidth = myHand.length > 15 ? 46 : 54;
+  const compactHand = handCardWidth < 50;
+  const handArea = Math.max(220, Math.min(width - 72, 448));
+  const exposed = Math.max(
+    12,
+    Math.min(30, Math.floor((handArea - handCardWidth) / Math.max(1, myHand.length - 1))),
+  );
+  const overlap = myHand.length > 1 ? -(handCardWidth - exposed) : 0;
+
+  const renderTrickSlot = (quadrant, sourceOverride = null) => {
+    const entry = vm.playFor(quadrant, sourceOverride);
+    if (!entry) return null;
+    const isHorizontal = quadrant === 'south' || quadrant === 'north';
+    return (
+      <View
+        style={styles.trickPlay}
+        accessibilityLabel={`${vm.playerName(entry.seat)} played ${entry.cards.map((c) => `${c.rank}${SUIT_SYMBOL[c.suit] || ''}`).join(', ')}`}
+      >
+        <View style={isHorizontal ? styles.trickPlayRow : styles.trickPlayColumn}>
+          {entry.cards.map((card, idx) => (
+            <FortyCard
+              key={card.id}
+              card={card}
+              size="trick"
+              fan={isHorizontal}
+              stacked={!isHorizontal}
+              index={idx}
+              language={vm.language}
+              trumpTagText={t('board.trumpTag')}
+            />
+          ))}
+        </View>
+      </View>
+    );
+  };
+
+  const showTrickTable = phase === PHASES.PLAYING || vm.showingFinalTrick;
+  const trickSource = vm.showingFinalTrick ? vm.lastTrick?.plays : null;
+
+  return (
+    <View style={styles.board}>
+      <View style={styles.hud}>
+        <View style={styles.hudRow}>
+          <View style={styles.hudInfo}>
+            <Text style={styles.hudTitle}>{t('game.hud.desk', { id: vm.currentRoom?.id || '?' })}</Text>
+            <Text style={styles.hudAttackerPoints}>
+              {t('board.attackerPointsLabel', { points: gs.capturedPoints?.[vm.attackerTeam] ?? 0 })}
+            </Text>
+          </View>
+          <View style={styles.hudRowActions}>
+            <BoardControls ids={PORTRAIT_PLACEMENT.topRight} vm={vm} actions={actions} tone="portrait" />
+          </View>
+        </View>
+        <View style={styles.hudRow2}>
+          <BoardControls ids={PORTRAIT_PLACEMENT.row2} vm={vm} actions={actions} tone="portrait" />
+        </View>
+      </View>
+
+      {vm.canTakeOverHost ? (
+        <View style={styles.takeOverBanner}>
+          <Text style={styles.takeOverText}>{t('host.offlineTitle')}</Text>
+          <TouchableOpacity
+            style={[styles.takeOverBtn, vm.loading && styles.disabled]}
+            disabled={vm.loading}
+            onPress={actions.takeOverHost}
+          >
+            <Text style={styles.takeOverBtnText}>
+              {vm.loading ? t('host.takingOver') : t('host.takeOverBtn')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      {vm.saveNotice ? <Text style={styles.notice}>{vm.saveNotice}</Text> : null}
+      {vm.errorText ? <Text style={styles.error}>{vm.errorText}</Text> : null}
+
+      <View style={styles.table}>
+        <View style={styles.topRow}>
+          <View style={styles.turnCard}>
+            <Text style={styles.turnCardText} numberOfLines={4}>{vm.topTurnText}</Text>
+          </View>
+          <View style={styles.northSlot}>
+            <SeatPod seat={vm.seatFor('north')} vm={vm} variant="portrait" />
+          </View>
+          <TrumpCard vm={vm} />
+        </View>
+
+        <View style={styles.middleRow}>
+          <View style={styles.sidePod}>
+            <SeatPod seat={vm.seatFor('west')} vm={vm} variant="portrait" />
+          </View>
+          <View style={styles.center}>
+            {showTrickTable ? (
+              <View>
+                {vm.showingFinalTrick ? (
+                  <Text style={styles.centerTitle}>{t('board.phase.complete')}</Text>
+                ) : null}
+                <View style={styles.trickStage}>
+                  <View style={[styles.trickAnchor, styles.anchorNorth]}>
+                    {renderTrickSlot('north', trickSource)}
+                  </View>
+                  <View style={[styles.trickAnchor, styles.anchorWest]}>
+                    {renderTrickSlot('west', trickSource)}
+                  </View>
+                  <View style={[styles.trickAnchor, styles.anchorEast]}>
+                    {renderTrickSlot('east', trickSource)}
+                  </View>
+                  <View style={[styles.trickAnchor, styles.anchorSouth]}>
+                    {renderTrickSlot('south', trickSource)}
+                  </View>
+                  <View style={styles.tableNoticeSlot} pointerEvents="none">
+                    <TableNotice vm={vm} />
+                  </View>
+                </View>
+                <SelectionHint vm={vm} />
+              </View>
+            ) : (
+              <PhasePanel vm={vm} actions={actions} tone="portrait" />
+            )}
+          </View>
+          <View style={styles.sidePod}>
+            <SeatPod seat={vm.seatFor('east')} vm={vm} variant="portrait" />
+          </View>
+        </View>
+
+        <View style={styles.southRow}>
+          <SeatPod seat={vm.seatFor('south')} vm={vm} variant="portrait" />
+        </View>
+
+        <View style={styles.floatingActionSlot} pointerEvents="box-none">
+          <PrimaryAction vm={vm} actions={actions} tone="portrait" />
+        </View>
+      </View>
+
+      <View style={styles.handSection}>
+        <Text style={styles.handTitle}>
+          {t('game.hand.title')} ({myHand.length})
+          {gs.dealtCount != null && gs.dealtCount < 48 ? ` • ${gs.dealtCount}/48` : ''}
+        </Text>
+        <View style={styles.handRow}>
+          {myHand.map((card, idx) => (
+            <FortyCard
+              key={card.id}
+              card={card}
+              size="hand"
+              cardWidth={handCardWidth}
+              compact={compactHand}
+              selectable={!vm.isMySeatPaused}
+              isSelected={vm.selected.includes(card.id)}
+              staticLift
+              isTrump={vm.isTrumpCard(card)}
+              isEligible={vm.eligibleIds.has(card.id)}
+              index={idx}
+              gap={idx === vm.firstSideIndex && vm.firstSideIndex > 0}
+              overlap={overlap}
+              language={vm.language}
+              trumpTagText={t('board.trumpTag')}
+              onPress={actions.toggleCard}
+            />
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.exitRow}>
+        <BoardControls ids={PORTRAIT_PLACEMENT.bottom} vm={vm} actions={actions} tone="portrait" />
+      </View>
+    </View>
+  );
+}
+
+const createStyles = (theme) => StyleSheet.create({
+  board: {
+    backgroundColor: theme.card, borderRadius: 22, padding: 12, width: '100%',
+    maxWidth: 480, alignSelf: 'center', borderWidth: 2, borderColor: theme.cardBorder,
+  },
+  hud: {
+    backgroundColor: theme.surface, borderRadius: 14, padding: 10,
+    borderWidth: 1, borderColor: theme.surfaceBorder, marginBottom: 8,
+  },
+  hudRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  hudInfo: { flex: 1 },
+  hudTitle: { color: theme.text, fontSize: 15, fontWeight: '900' },
+  hudAttackerPoints: { color: theme.warnText, fontSize: 12, fontWeight: '800', marginTop: 2 },
+  hudRowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  hudRow2: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  takeOverBanner: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1,
+    borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6, marginBottom: 6, gap: 8,
+  },
+  takeOverText: { color: '#92400E', fontSize: 12, fontWeight: '700', flex: 1 },
+  takeOverBtn: { backgroundColor: '#D97706', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 5 },
+  takeOverBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  disabled: { opacity: 0.45 },
+  notice: {
+    backgroundColor: theme.successBg, color: theme.successText, borderWidth: 1,
+    borderColor: theme.successBorder, borderRadius: 8, padding: 6, fontSize: 11,
+    fontWeight: '700', textAlign: 'center', marginBottom: 6,
+  },
+  error: {
+    backgroundColor: theme.dangerBg, color: theme.dangerText, borderWidth: 1,
+    borderColor: theme.dangerBorder, borderRadius: 8, padding: 6, fontSize: 11,
+    fontWeight: '700', textAlign: 'center', marginBottom: 6,
+  },
+  table: {
+    backgroundColor: theme.feltBg, borderWidth: 3, borderColor: theme.railBorder,
+    borderRadius: 18, padding: 10, position: 'relative',
+  },
+  topRow: { flexDirection: 'row', alignItems: 'stretch', justifyContent: 'space-between', gap: 6, marginBottom: 8 },
+  turnCard: {
+    width: 88, minHeight: 82, backgroundColor: theme.heroBg, borderWidth: 1,
+    borderColor: theme.heroBorder, borderRadius: 10, padding: 6,
+    justifyContent: 'center', alignItems: 'center',
+  },
+  turnCardText: { color: theme.heroSub, fontSize: 11, fontWeight: '800', lineHeight: 15, textAlign: 'center' },
+  northSlot: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  middleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
+  sidePod: { width: 92, alignItems: 'center' },
+  center: {
+    flex: 1, minHeight: 224, backgroundColor: theme.centerBg, borderRadius: 14,
+    padding: 8, justifyContent: 'center',
+  },
+  centerTitle: { color: theme.text, fontSize: 13, fontWeight: '900', textAlign: 'center', marginBottom: 4 },
+  trickStage: { position: 'relative', width: '100%', height: 196 },
+  trickAnchor: { position: 'absolute', zIndex: 10 },
+  anchorNorth: { top: 0, left: 0, right: 0, alignItems: 'center' },
+  anchorSouth: { bottom: 0, left: 0, right: 0, alignItems: 'center' },
+  anchorWest: { left: 0, top: 0, bottom: 0, justifyContent: 'center', alignItems: 'flex-start' },
+  anchorEast: { right: 0, top: 0, bottom: 0, justifyContent: 'center', alignItems: 'flex-end' },
+  tableNoticeSlot: {
+    position: 'absolute', top: '50%', left: 16, right: 16,
+    transform: [{ translateY: -16 }], zIndex: 30, alignItems: 'center',
+  },
+  trickPlay: { alignItems: 'center' },
+  trickPlayRow: { flexDirection: 'row' },
+  trickPlayColumn: { alignItems: 'center' },
+  southRow: { alignItems: 'center', marginTop: 8 },
+  floatingActionSlot: {
+    position: 'absolute', bottom: 8, left: 16, right: 16,
+    alignItems: 'center', zIndex: 40, elevation: 10,
+  },
+  handSection: { marginTop: 10 },
+  handTitle: { color: theme.text, fontSize: 12, fontWeight: '800', marginBottom: 6 },
+  handRow: {
+    flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end',
+    paddingTop: 18, paddingHorizontal: 4, minHeight: 108,
+  },
+  exitRow: { alignItems: 'center', marginTop: 12 },
+});

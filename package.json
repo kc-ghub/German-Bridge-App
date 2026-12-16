@@ -7,7 +7,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "build:web": "expo export --platform web && node scripts/patch-web-export.mjs"
+    "check": "node scripts/check-i18n.mjs && node scripts/check-imports.mjs && node scripts/check-board-parity.mjs && node src/core/testFortyScores.js && node src/core/testRankSystem.js",
+    "build:web": "npm run check && expo export --platform web && node scripts/patch-web-export.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~3.2.3",

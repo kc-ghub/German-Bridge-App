@@ -1,5 +1,5 @@
 {
-  "buildCommand": "npx expo export --platform web && node scripts/patch-web-export.mjs",
+  "buildCommand": "npm run check && npx expo export --platform web && node scripts/patch-web-export.mjs",
   "outputDirectory": "dist",
   "cleanUrls": true,
   "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }],

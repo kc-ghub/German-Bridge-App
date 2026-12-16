@@ -1,0 +1,182 @@
+// src/features/FortyScores/components/SeatPod.js
+// Unified player info box: shows name, team + level, Banker crown, Host badge,
+// Paused status, and active turn highlight consistently in Portrait & Landscape.
+import React, { useMemo } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { useTheme } from '../../../theme/ThemeContext';
+
+export default function SeatPod({
+  seat,
+  vm,
+  variant = 'portrait', // 'portrait' | 'landscape' | 'landscapeSide'
+}) {
+  const { theme } = useTheme();
+  const isLandscape = variant !== 'portrait';
+  const styles = useMemo(() => createStyles(theme, isLandscape), [theme, isLandscape]);
+
+  const info = vm.seatInfo(seat);
+  if (!info) return <View style={styles.empty} />;
+
+  const isRedTeam = info.team === 'A';
+  const levelText = `${info.teamLabel} · ${vm.t('board.levelShort', { level: info.teamLevel })}`;
+
+  if (!isLandscape) {
+    return (
+      <View
+        style={[
+          styles.portraitPod,
+          info.isActive && styles.portraitActive,
+          info.isPaused && styles.portraitPaused,
+        ]}
+      >
+        <Text style={styles.portraitName} numberOfLines={1}>{info.nickname}</Text>
+        <Text
+          style={styles.portraitLevel}
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+        >
+          {levelText}
+        </Text>
+        <View style={styles.badgeRow}>
+          {info.isBanker ? <Text style={styles.crown}>👑 {vm.t('board.banker')}</Text> : null}
+          {info.isTableHost ? <Text style={styles.hostBadge}>🏠 {vm.t('board.host')}</Text> : null}
+          {info.isPaused ? <Text style={styles.pausedText}>⏸ {vm.t('pause.short')}</Text> : null}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.landscapePod,
+        variant === 'landscapeSide' && styles.landscapeSide,
+        info.isActive && styles.landscapeActive,
+        info.isPaused && styles.landscapePaused,
+      ]}
+    >
+      <View style={[styles.avatarDot, isRedTeam ? styles.avatarRed : styles.avatarBlue]}>
+        <Text style={styles.avatarInitial}>
+          {(info.nickname || 'P').slice(0, 1).toUpperCase()}
+        </Text>
+      </View>
+      <View style={styles.seatMeta}>
+        <View style={styles.nameRow}>
+          <Text style={styles.landscapeName} numberOfLines={1}>{info.nickname}</Text>
+          {info.isBanker ? (
+            <Text style={styles.crownLandscape}>👑 {vm.t('board.banker')}</Text>
+          ) : null}
+        </View>
+        <View style={styles.subRow}>
+          <Text
+            style={[styles.teamTag, isRedTeam ? styles.teamTagRed : styles.teamTagBlue]}
+            numberOfLines={1}
+          >
+            {levelText}
+          </Text>
+          {info.isTableHost ? (
+            <Text style={styles.hostBadgeLandscape}>🏠 {vm.t('board.host')}</Text>
+          ) : null}
+          {info.isPaused ? (
+            <Text style={styles.pausedTextLandscape}>⏸ {vm.t('pause.short')}</Text>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const createStyles = (theme) => StyleSheet.create({
+  empty: { width: 88, minHeight: 44 },
+  portraitPod: {
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.surfaceBorder,
+    borderRadius: 10,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    minWidth: 92,
+    maxWidth: 122,
+    alignItems: 'center',
+  },
+  portraitActive: {
+    backgroundColor: theme.podActiveBg,
+    borderColor: theme.podActiveBorder,
+    borderWidth: 2,
+  },
+  portraitPaused: {
+    borderColor: '#F59E0B',
+    backgroundColor: theme.podPausedBg,
+  },
+  portraitName: { color: theme.text, fontSize: 11, fontWeight: '800' },
+  portraitLevel: { color: theme.mutedText, fontSize: 9, fontWeight: '700', marginTop: 1 },
+  badgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 3,
+    marginTop: 2,
+  },
+  crown: { color: theme.warnText, fontSize: 9, fontWeight: '800' },
+  hostBadge: {
+    color: theme.warnPillText,
+    backgroundColor: theme.podPausedBg,
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    fontSize: 8,
+    fontWeight: '800',
+  },
+  pausedText: { color: '#FBBF24', fontSize: 9, fontWeight: '800' },
+
+  landscapePod: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.landscapePodBg,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    gap: 6,
+    maxWidth: 220,
+  },
+  landscapeSide: { width: '100%' },
+  landscapeActive: {
+    borderColor: '#FACC15',
+    backgroundColor: 'rgba(30, 41, 59, 0.92)',
+  },
+  landscapePaused: {
+    opacity: 0.8,
+    borderColor: '#F59E0B',
+  },
+  avatarDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarRed: { backgroundColor: '#DC2626' },
+  avatarBlue: { backgroundColor: '#2563EB' },
+  avatarInitial: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  seatMeta: { flex: 1, minWidth: 0 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  landscapeName: { color: '#F8FAFC', fontSize: 11, fontWeight: '800', flexShrink: 1 },
+  crownLandscape: { color: '#FDE047', fontSize: 9, fontWeight: '800' },
+  subRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginTop: 1 },
+  teamTag: { fontSize: 10, fontWeight: '800' },
+  teamTagRed: { color: '#FCA5A5' },
+  teamTagBlue: { color: '#93C5FD' },
+  hostBadgeLandscape: {
+    color: '#FDE047',
+    backgroundColor: 'rgba(234, 179, 8, 0.22)',
+    borderRadius: 5,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+    fontSize: 9,
+    fontWeight: '800',
+  },
+  pausedTextLandscape: { color: '#FBBF24', fontSize: 9, fontWeight: '800' },
+});
