@@ -171,7 +171,7 @@ function AppContent() {
   }, []);
 
   // Screen dimensions
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { t } = useLanguage();
 
   // Session & User State
@@ -2386,29 +2386,44 @@ function AppContent() {
     document.body.style.backgroundColor = bg;
   }, [isFortyLandscapeActive, theme.landscapeFeltBg, theme.backdrop]);
 
+  const rotateLandscape = Platform.OS === 'web' && windowHeight > windowWidth && windowWidth > 0;
+
   if (isFortyLandscapeActive) {
+    const stageStyle = rotateLandscape
+      ? {
+          position: 'absolute',
+          left: (windowWidth - windowHeight) / 2,
+          top: (windowHeight - windowWidth) / 2,
+          width: windowHeight,
+          height: windowWidth,
+          transform: [{ rotate: '90deg' }],
+        }
+      : styles.landscapeStage;
+
     return (
       <ErrorBoundary>
         <View style={[styles.landscapeFullBleed, { backgroundColor: theme.landscapeFeltBg }]}>
-          <FortyScoresBoard
-            currentRoom={currentRoom}
-            userId={userId}
-            players={players}
-            loading={loading}
-            canSaveGame={canSaveGame}
-            canTakeOverHost={canTakeOverHost}
-            onTakeOverHost={handleTakeOverHost}
-            isSoundMuted={isSoundMuted}
-            setIsSoundMuted={setIsSoundMuted}
-            onSaveGame={handleSaveGame}
-            onCommit={handleFortyScoresCommit}
-            onPauseGame={handlePauseTable}
-            onResumeGame={handleResumeTable}
-            onLeaveTable={handleLeaveTable}
-            onExit={handleLeaveTable}
-            layoutMode={fortyLayoutMode}
-            onToggleLayout={toggleFortyLayoutMode}
-          />
+          <View style={stageStyle}>
+            <FortyScoresBoard
+              currentRoom={currentRoom}
+              userId={userId}
+              players={players}
+              loading={loading}
+              canSaveGame={canSaveGame}
+              canTakeOverHost={canTakeOverHost}
+              onTakeOverHost={handleTakeOverHost}
+              isSoundMuted={isSoundMuted}
+              setIsSoundMuted={setIsSoundMuted}
+              onSaveGame={handleSaveGame}
+              onCommit={handleFortyScoresCommit}
+              onPauseGame={handlePauseTable}
+              onResumeGame={handleResumeTable}
+              onLeaveTable={handleLeaveTable}
+              onExit={handleLeaveTable}
+              layoutMode={fortyLayoutMode}
+              onToggleLayout={toggleFortyLayoutMode}
+            />
+          </View>
         </View>
       </ErrorBoundary>
     );
@@ -2416,7 +2431,19 @@ function AppContent() {
 
   return (
     <ErrorBoundary>
-    <ScrollView contentContainerStyle={[styles.container, { backgroundColor: theme.backdrop }]} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      contentContainerStyle={[
+        styles.container,
+        { backgroundColor: theme.backdrop },
+        Platform.OS === 'web' && {
+          paddingTop: 'max(20px, var(--sai-top, 0px))',
+          paddingRight: 'max(20px, var(--sai-right, 0px))',
+          paddingBottom: 'max(20px, var(--sai-bottom, 0px))',
+          paddingLeft: 'max(20px, var(--sai-left, 0px))',
+        },
+      ]}
+      keyboardShouldPersistTaps="handled"
+    >
       {updateAvailable && currentRoom?.status !== 'playing' && Platform.OS === 'web' ? (
         <TouchableOpacity
           style={[styles.updateBanner, { backgroundColor: theme.infoBg, borderColor: theme.infoBorder }]}
@@ -2584,7 +2611,8 @@ function AppContent() {
 
 const styles = StyleSheet.create({
   container: { flexGrow: 1, backgroundColor: '#0c4a6e', alignItems: 'center', justifyContent: 'center', padding: 20 },
-  landscapeFullBleed: { flex: 1, width: '100%', height: '100%', padding: 0 },
+  landscapeFullBleed: { flex: 1, width: '100%', height: '100%', padding: 0, overflow: 'hidden', position: 'relative' },
+  landscapeStage: { flex: 1, width: '100%', height: '100%' },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowGap10: { flexDirection: 'row', gap: 10 },
   textCenter: { textAlign: 'center' },

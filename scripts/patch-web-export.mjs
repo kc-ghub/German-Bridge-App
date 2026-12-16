@@ -42,18 +42,22 @@ if (tagsToInject) {
 
 if (!html.includes('100dvh')) {
   const safeStyle = `    <style id="pwa-viewport-reset">
+      :root {
+        --sai-top: env(safe-area-inset-top, 0px);
+        --sai-right: env(safe-area-inset-right, 0px);
+        --sai-bottom: env(safe-area-inset-bottom, 0px);
+        --sai-left: env(safe-area-inset-left, 0px);
+      }
       html, body, #root {
         height: 100vh;
         height: 100dvh;
+        margin: 0;
+        padding: 0;
         overscroll-behavior-y: none;
         touch-action: manipulation;
       }
       #root {
         box-sizing: border-box;
-        padding-top: env(safe-area-inset-top, 0px);
-        padding-right: env(safe-area-inset-right, 0px);
-        padding-bottom: env(safe-area-inset-bottom, 0px);
-        padding-left: env(safe-area-inset-left, 0px);
       }
     </style>`;
   html = html.replace('</head>', `${safeStyle}\n  </head>`);

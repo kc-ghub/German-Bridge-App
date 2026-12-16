@@ -22,8 +22,10 @@ const USE_NATIVE_DRIVER = Platform.OS !== 'web';
 
 export default function LandscapeLayout({ vm, actions }) {
   const { theme } = useTheme();
-  const { width, height } = useWindowDimensions();
-  const isPortraitViewport = height > width;
+  const { width: rawWidth, height: rawHeight } = useWindowDimensions();
+  const isRotated = Platform.OS === 'web' && rawHeight > rawWidth && rawWidth > 0;
+  const width = isRotated ? rawHeight : rawWidth;
+  const height = isRotated ? rawWidth : rawHeight;
   const compactHeight = height < 500;
   const flickAnim = useRef(new Animated.Value(0)).current;
   const styles = useMemo(
@@ -95,14 +97,18 @@ export default function LandscapeLayout({ vm, actions }) {
       ? `${t('board.phase.burying')} (${vm.buriedCount}/6)`
       : '';
 
+  const webFeltStyle = Platform.OS === 'web'
+    ? {
+        backgroundImage: 'radial-gradient(ellipse at 50% 45%, rgba(255,255,255,0.09) 0%, rgba(0,0,0,0.0) 56%, rgba(0,0,0,0.3) 100%)',
+        paddingTop: isRotated ? 'max(6px, var(--sai-left, 0px))' : 'max(6px, var(--sai-top, 0px))',
+        paddingRight: isRotated ? 'max(10px, var(--sai-top, 0px))' : 'max(10px, var(--sai-right, 0px))',
+        paddingBottom: isRotated ? 'max(6px, var(--sai-right, 0px))' : 'max(8px, var(--sai-bottom, 0px))',
+        paddingLeft: isRotated ? 'max(10px, var(--sai-bottom, 0px))' : 'max(10px, var(--sai-left, 0px))',
+      }
+    : null;
+
   return (
     <View style={styles.root}>
-      {isPortraitViewport ? (
-        <View style={styles.rotateBanner}>
-          <Text style={styles.rotateBannerText}>📱 {t('board.layout.rotateHint')}</Text>
-        </View>
-      ) : null}
-
       {vm.canTakeOverHost ? (
         <View style={styles.takeOverBanner}>
           <Text style={styles.takeOverText}>{t('host.offlineTitle')}</Text>
@@ -119,7 +125,7 @@ export default function LandscapeLayout({ vm, actions }) {
       ) : null}
 
       <View style={styles.woodRail}>
-        <View style={styles.felt}>
+        <View style={[styles.felt, webFeltStyle]}>
           {/* Top Compact Single-Row HUD */}
           <View style={styles.topHud}>
             <ScrollView
@@ -304,14 +310,10 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
     flex: 1,
     backgroundColor: theme.landscapeRailBg,
     borderRadius: 0,
-    paddingTop: compactHeight ? 4 : 8,
-    paddingHorizontal: compactHeight ? 4 : 8,
+    paddingTop: compactHeight ? 7 : 10,
+    paddingHorizontal: compactHeight ? 7 : 10,
     paddingBottom: 0,
-    borderTopWidth: 2,
-    borderLeftWidth: 2,
-    borderRightWidth: 2,
-    borderBottomWidth: 0,
-    borderColor: theme.landscapeRailBorder,
+    borderWidth: 0,
   },
   felt: {
     flex: 1,
@@ -321,14 +323,14 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
     borderTopRightRadius: compactHeight ? 12 : 16,
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
-    borderTopWidth: 2,
-    borderLeftWidth: 2,
-    borderRightWidth: 2,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     borderBottomWidth: 0,
-    borderColor: theme.landscapeFeltBorder,
-    paddingHorizontal: compactHeight ? 6 : 12,
+    borderColor: 'rgba(255, 215, 150, 0.22)',
+    paddingHorizontal: compactHeight ? 8 : 12,
     paddingTop: compactHeight ? 4 : 8,
-    paddingBottom: compactHeight ? 4 : 6,
+    paddingBottom: compactHeight ? 6 : 8,
     justifyContent: 'space-between',
     position: 'relative',
   },
