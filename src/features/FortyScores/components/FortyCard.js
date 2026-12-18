@@ -52,8 +52,8 @@ export function AnimatedDropSlot({ quadrant, playKey, children, style }) {
   );
 }
 
-// Module-level animated hand card wrapper for smooth -18px lift and upward flick.
-export function AnimatedHandCard({ isSelected, flickAnim, children, style }) {
+// Module-level animated hand card wrapper for smooth proportional lift and upward flick.
+export function AnimatedHandCard({ isSelected, flickAnim, scale = 1, children, style }) {
   const liftAnim = useRef(new Animated.Value(isSelected ? 1 : 0)).current;
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export function AnimatedHandCard({ isSelected, flickAnim, children, style }) {
 
   const liftTranslateY = liftAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [0, -18],
+    outputRange: [0, -Math.round(18 * scale)],
   });
 
   return (
@@ -84,6 +84,7 @@ export function AnimatedHandCard({ isSelected, flickAnim, children, style }) {
 export default function FortyCard({
   card,
   size = 'hand', // 'hand' | 'trick' | 'mini'
+  scale = 1,
   cardWidth,
   cardHeight,
   compact = false,
@@ -114,6 +115,16 @@ export default function FortyCard({
       : (isBigJoker ? 'BIG' : 'GREY'))
     : null;
 
+  const baseW = size === 'mini' ? 38 : size === 'trick' ? 42 : 54;
+  const baseH = size === 'mini' ? 54 : size === 'trick' ? 62 : 82;
+  const finalW = cardWidth != null ? cardWidth : Math.round(baseW * scale);
+  const finalH = cardHeight != null ? cardHeight : Math.round(baseH * scale);
+  const pad = Math.max(2, Math.round((size === 'mini' ? 2 : size === 'trick' ? 3 : 4) * scale));
+  const rankSize = Math.round((compact && inHand ? 11 : 13) * scale);
+  const suitCornerSize = Math.round((compact && inHand ? 13 : 16) * scale);
+  const centerBase = size === 'mini' ? 18 : size === 'trick' ? 22 : (compact && inHand ? 24 : 32);
+  const centerSize = Math.round((joker ? Math.min(centerBase, 22) : centerBase) * scale);
+
   return (
     <TouchableOpacity
       onPress={() => selectable && onPress?.(card.id)}
@@ -121,28 +132,30 @@ export default function FortyCard({
       activeOpacity={0.9}
       style={[
         styles.card,
-        size === 'trick' && styles.trickCard,
-        size === 'mini' && styles.miniCard,
-        cardWidth != null && { width: cardWidth },
-        cardHeight != null && { height: cardHeight },
+        {
+          width: finalW,
+          height: finalH,
+          padding: pad,
+          borderRadius: Math.round(8 * scale),
+        },
         isTrump && styles.cardTrump,
         isEligible && styles.cardEligible,
         joker && (isBigJoker ? styles.cardJokerBig : styles.cardJokerSmall),
         isSelected && styles.cardSelected,
-        isSelected && staticLift && styles.cardSelectedStaticLift,
-        !inHand && fan && index > 0 && { marginLeft: fanOverlap, zIndex: index + 1 },
-        !inHand && stacked && index > 0 && { marginTop: -34, zIndex: index + 1 },
+        isSelected && staticLift && { transform: [{ translateY: -Math.round(14 * scale) }] },
+        !inHand && fan && index > 0 && { marginLeft: Math.round(fanOverlap * scale), zIndex: index + 1 },
+        !inHand && stacked && index > 0 && { marginTop: -Math.round(34 * scale), zIndex: index + 1 },
         inHand && staticLift && {
-          marginLeft: index === 0 ? 0 : (gap ? 8 : overlap),
+          marginLeft: index === 0 ? 0 : (gap ? Math.round(8 * scale) : overlap),
           zIndex: isSelected ? 99 : index + 1,
         },
       ]}
     >
-      <View style={[styles.corner, compact && inHand && styles.compactCorner]}>
+      <View style={[styles.corner, { minWidth: Math.round((compact && inHand ? 14 : 16) * scale) }]}>
         <Text
           style={[
             styles.cornerRank,
-            compact && inHand && styles.compactCornerRank,
+            { fontSize: rankSize, lineHeight: rankSize + 1 },
             red && styles.redText,
             joker && (isBigJoker ? styles.jokerBigText : styles.jokerSmallText),
           ]}
@@ -152,7 +165,9 @@ export default function FortyCard({
         <Text
           style={[
             joker ? styles.jokerCornerLabel : styles.cornerSuit,
-            compact && inHand && !joker && styles.compactCornerSuit,
+            joker
+              ? { fontSize: Math.round(8 * scale), lineHeight: Math.round(9 * scale) }
+              : { fontSize: suitCornerSize, lineHeight: suitCornerSize + 1 },
             red && styles.redText,
             joker && (isBigJoker ? styles.jokerBigText : styles.jokerSmallText),
           ]}
@@ -164,10 +179,7 @@ export default function FortyCard({
       <Text
         style={[
           styles.centerSymbol,
-          size === 'trick' && styles.trickCenterSymbol,
-          size === 'mini' && styles.miniCenterSymbol,
-          compact && inHand && styles.compactCenterSymbol,
-          joker && styles.centerJoker,
+          { fontSize: centerSize, marginBottom: Math.round((size === 'hand' ? 4 : 2) * scale) },
           red && styles.redText,
         ]}
       >
@@ -175,11 +187,19 @@ export default function FortyCard({
       </Text>
 
       {joker && inHand ? (
-        <Text style={[styles.jokerLabel, isBigJoker ? styles.jokerLabelBig : styles.jokerLabelSmall]}>
+        <Text
+          style={[
+            styles.jokerLabel,
+            { fontSize: Math.round(6 * scale) },
+            isBigJoker ? styles.jokerLabelBig : styles.jokerLabelSmall,
+          ]}
+        >
           JOKER
         </Text>
       ) : null}
-      {isTrump && !joker ? <Text style={styles.trumpTag}>{trumpTagText}</Text> : null}
+      {isTrump && !joker ? (
+        <Text style={[styles.trumpTag, { fontSize: Math.round(9 * scale) }]}>{trumpTagText}</Text>
+      ) : null}
       {card.revealed ? <Text style={styles.revealedDot}>•</Text> : null}
     </TouchableOpacity>
   );

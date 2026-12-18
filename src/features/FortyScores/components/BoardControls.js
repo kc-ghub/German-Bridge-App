@@ -13,9 +13,10 @@ export default function BoardControls({
   vm,
   actions,
   tone = 'portrait',
+  scale = 1,
 }) {
   const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme, tone), [theme, tone]);
+  const styles = useMemo(() => createStyles(theme, tone, scale), [theme, tone, scale]);
 
   return (ids || []).map((id) => {
     const control = BOARD_CONTROL_MAP[id];
@@ -70,16 +71,17 @@ export default function BoardControls({
   });
 }
 
-const createStyles = (theme, tone) => {
+const createStyles = (theme, tone, scale = 1) => {
   const isLandscape = tone === 'landscape';
+  const s = (n) => Math.round(n * scale);
   return StyleSheet.create({
     button: {
       backgroundColor: isLandscape ? theme.landscapeHudBg : theme.hudButton,
       borderWidth: 1,
       borderColor: isLandscape ? theme.landscapeHudBorder : theme.hudButtonBorder,
-      borderRadius: isLandscape ? 8 : 8,
-      paddingHorizontal: isLandscape ? 6 : 9,
-      paddingVertical: isLandscape ? 4 : 5,
+      borderRadius: s(8),
+      paddingHorizontal: s(isLandscape ? 6 : 9),
+      paddingVertical: s(isLandscape ? 4 : 5),
     },
     buttonExit: {
       backgroundColor: '#7F1D1D',
@@ -98,7 +100,7 @@ const createStyles = (theme, tone) => {
     },
     buttonText: {
       color: isLandscape ? theme.landscapeHudText : theme.hudButtonText,
-      fontSize: isLandscape ? 10.5 : 11,
+      fontSize: Math.round((isLandscape ? 10.5 : 11) * scale),
       fontWeight: '700',
     },
     buttonHighlightText: {
@@ -110,12 +112,12 @@ const createStyles = (theme, tone) => {
       borderColor: theme.dangerBorder,
       backgroundColor: theme.dangerBg,
       borderRadius: 999,
-      paddingVertical: 7,
-      paddingHorizontal: 16,
+      paddingVertical: s(7),
+      paddingHorizontal: s(16),
     },
     exitPillText: {
       color: theme.dangerText,
-      fontSize: 11,
+      fontSize: s(11),
       fontWeight: '800',
     },
     disabled: {

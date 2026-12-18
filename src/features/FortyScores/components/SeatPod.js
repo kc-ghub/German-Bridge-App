@@ -9,10 +9,11 @@ export default function SeatPod({
   seat,
   vm,
   variant = 'portrait', // 'portrait' | 'landscape' | 'landscapeSide'
+  scale = 1,
 }) {
   const { theme } = useTheme();
   const isLandscape = variant !== 'portrait';
-  const styles = useMemo(() => createStyles(theme, isLandscape), [theme, isLandscape]);
+  const styles = useMemo(() => createStyles(theme, scale), [theme, scale]);
 
   const info = vm.seatInfo(seat);
   if (!info) return <View style={styles.empty} />;
@@ -95,14 +96,16 @@ export default function SeatPod({
   );
 }
 
-const createStyles = (theme) => StyleSheet.create({
-  empty: { width: 88, minHeight: 44 },
+const createStyles = (theme, scale = 1) => {
+  const s = (n) => Math.round(n * scale);
+  return StyleSheet.create({
+  empty: { width: s(88), minHeight: s(44) },
   bankerFrame: {
     borderWidth: 2,
     borderColor: '#FACC15',
     backgroundColor: 'rgba(250, 204, 21, 0.18)',
-    borderRadius: 15,
-    padding: 3,
+    borderRadius: s(15),
+    padding: Math.max(2, s(3)),
     shadowColor: '#FACC15',
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.45,
@@ -113,11 +116,11 @@ const createStyles = (theme) => StyleSheet.create({
     backgroundColor: theme.surface,
     borderWidth: 1,
     borderColor: theme.surfaceBorder,
-    borderRadius: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    minWidth: 92,
-    maxWidth: 122,
+    borderRadius: s(10),
+    paddingVertical: s(6),
+    paddingHorizontal: s(8),
+    minWidth: s(92),
+    maxWidth: s(136),
     alignItems: 'center',
   },
   portraitActive: {
@@ -129,38 +132,38 @@ const createStyles = (theme) => StyleSheet.create({
     borderColor: '#F59E0B',
     backgroundColor: theme.podPausedBg,
   },
-  portraitName: { color: theme.text, fontSize: 11, fontWeight: '800' },
-  portraitLevel: { color: theme.mutedText, fontSize: 9, fontWeight: '700', marginTop: 1 },
+  portraitName: { color: theme.text, fontSize: s(11), fontWeight: '800' },
+  portraitLevel: { color: theme.mutedText, fontSize: s(9), fontWeight: '700', marginTop: 1 },
   badgeRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'center',
-    gap: 3,
+    gap: s(3),
     marginTop: 2,
   },
-  crown: { color: theme.warnText, fontSize: 9, fontWeight: '800' },
+  crown: { color: theme.warnText, fontSize: s(9), fontWeight: '800' },
   hostBadge: {
     color: theme.warnPillText,
     backgroundColor: theme.podPausedBg,
     borderRadius: 4,
-    paddingHorizontal: 4,
+    paddingHorizontal: s(4),
     paddingVertical: 1,
-    fontSize: 8,
+    fontSize: s(8),
     fontWeight: '800',
   },
-  pausedText: { color: '#FBBF24', fontSize: 9, fontWeight: '800' },
+  pausedText: { color: '#FBBF24', fontSize: s(9), fontWeight: '800' },
 
   landscapePod: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: theme.landscapePodBg,
-    borderRadius: 12,
+    borderRadius: s(12),
     borderWidth: 1.5,
     borderColor: 'rgba(255,255,255,0.2)',
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    gap: 6,
-    maxWidth: 220,
+    paddingHorizontal: s(8),
+    paddingVertical: s(5),
+    gap: s(6),
+    maxWidth: s(230),
   },
   landscapeSide: { width: '100%' },
   landscapeActive: {
@@ -172,31 +175,32 @@ const createStyles = (theme) => StyleSheet.create({
     borderColor: '#F59E0B',
   },
   avatarDot: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: s(24),
+    height: s(24),
+    borderRadius: s(12),
     alignItems: 'center',
     justifyContent: 'center',
   },
   avatarRed: { backgroundColor: '#DC2626' },
   avatarBlue: { backgroundColor: '#2563EB' },
-  avatarInitial: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  avatarInitial: { color: '#FFFFFF', fontSize: s(11), fontWeight: '900' },
   seatMeta: { flex: 1, minWidth: 0 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  landscapeName: { color: '#F8FAFC', fontSize: 11, fontWeight: '800', flexShrink: 1 },
-  crownLandscape: { color: '#FDE047', fontSize: 9, fontWeight: '800' },
-  subRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginTop: 1 },
-  teamTag: { fontSize: 10, fontWeight: '800' },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: s(4) },
+  landscapeName: { color: '#F8FAFC', fontSize: s(11), fontWeight: '800', flexShrink: 1 },
+  crownLandscape: { color: '#FDE047', fontSize: s(9), fontWeight: '800' },
+  subRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: s(4), marginTop: 1 },
+  teamTag: { fontSize: s(10), fontWeight: '800' },
   teamTagRed: { color: '#FCA5A5' },
   teamTagBlue: { color: '#93C5FD' },
   hostBadgeLandscape: {
     color: '#FDE047',
     backgroundColor: 'rgba(234, 179, 8, 0.22)',
     borderRadius: 5,
-    paddingHorizontal: 4,
+    paddingHorizontal: s(4),
     paddingVertical: 1,
-    fontSize: 9,
+    fontSize: s(9),
     fontWeight: '800',
   },
-  pausedTextLandscape: { color: '#FBBF24', fontSize: 9, fontWeight: '800' },
-});
+  pausedTextLandscape: { color: '#FBBF24', fontSize: s(9), fontWeight: '800' },
+  });
+};

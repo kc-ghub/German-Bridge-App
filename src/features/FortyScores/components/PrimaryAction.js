@@ -5,9 +5,9 @@ import { StyleSheet, Text, TouchableOpacity } from 'react-native';
 import { PHASES } from '../../../core/engines/fortyScoresEngine.js';
 import { useTheme } from '../../../theme/ThemeContext';
 
-export default function PrimaryAction({ vm, actions, tone = 'portrait', onBeforeCommit }) {
+export default function PrimaryAction({ vm, actions, tone = 'portrait', scale = 1, onBeforeCommit }) {
   const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme, tone), [theme, tone]);
+  const styles = useMemo(() => createStyles(theme, tone, scale), [theme, tone, scale]);
 
   if (vm.mySeat == null) return null;
 
@@ -63,18 +63,19 @@ export default function PrimaryAction({ vm, actions, tone = 'portrait', onBefore
   return null;
 }
 
-const createStyles = (theme, tone) => {
+const createStyles = (theme, tone, scale = 1) => {
   const isLandscape = tone === 'landscape';
+  const s = (n) => Math.round(n * scale);
   return StyleSheet.create({
     btn: {
       backgroundColor: isLandscape ? '#F59E0B' : theme.primaryBtn,
       borderWidth: 1.5,
       borderColor: isLandscape ? '#FEF08A' : theme.primaryBorder,
-      borderRadius: isLandscape ? 999 : 12,
-      paddingVertical: isLandscape ? 6 : 10,
-      paddingHorizontal: isLandscape ? 20 : 22,
-      minHeight: isLandscape ? 32 : 44,
-      minWidth: isLandscape ? 140 : 180,
+      borderRadius: isLandscape ? 999 : s(12),
+      paddingVertical: s(isLandscape ? 6 : 10),
+      paddingHorizontal: s(isLandscape ? 20 : 22),
+      minHeight: s(isLandscape ? 32 : 44),
+      minWidth: s(isLandscape ? 140 : 180),
       alignItems: 'center',
       justifyContent: 'center',
       shadowColor: '#000',
@@ -85,7 +86,7 @@ const createStyles = (theme, tone) => {
     },
     text: {
       color: isLandscape ? '#111827' : '#FFFFFF',
-      fontSize: 13,
+      fontSize: s(13),
       fontWeight: '900',
     },
     disabled: {

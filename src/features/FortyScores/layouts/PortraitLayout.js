@@ -16,16 +16,23 @@ import TrumpCard from '../components/TrumpCard';
 
 export default function PortraitLayout({ vm, actions }) {
   const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme), [theme]);
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  const portraitScale = Math.max(1, Math.min(1.45, Math.min(width / 480, height / 820)));
+  const hudScale = Math.min(portraitScale, 1.3);
+  const styles = useMemo(() => createStyles(theme, portraitScale), [theme, portraitScale]);
   const { gs, phase, t, myHand } = vm;
 
-  const handCardWidth = myHand.length > 15 ? 46 : 54;
-  const compactHand = handCardWidth < 50;
-  const handArea = Math.max(220, Math.min(width - 72, 448));
+  const baseCardW = myHand.length > 15 ? 46 : 54;
+  const handCardWidth = Math.round(baseCardW * portraitScale);
+  const compactHand = baseCardW < 50;
+  const maxBoardW = Math.round(480 * portraitScale);
+  const handArea = Math.max(220, Math.min(width - 72, maxBoardW - 32));
   const exposed = Math.max(
-    12,
-    Math.min(30, Math.floor((handArea - handCardWidth) / Math.max(1, myHand.length - 1))),
+    Math.round(12 * portraitScale),
+    Math.min(
+      Math.round(30 * portraitScale),
+      Math.floor((handArea - handCardWidth) / Math.max(1, myHand.length - 1)),
+    ),
   );
   const overlap = myHand.length > 1 ? -(handCardWidth - exposed) : 0;
 
@@ -44,6 +51,7 @@ export default function PortraitLayout({ vm, actions }) {
               key={card.id}
               card={card}
               size="trick"
+              scale={portraitScale}
               fan={isHorizontal}
               stacked={!isHorizontal}
               index={idx}
@@ -70,11 +78,11 @@ export default function PortraitLayout({ vm, actions }) {
             </Text>
           </View>
           <View style={styles.hudRowActions}>
-            <BoardControls ids={PORTRAIT_PLACEMENT.topRight} vm={vm} actions={actions} tone="portrait" />
+            <BoardControls ids={PORTRAIT_PLACEMENT.topRight} vm={vm} actions={actions} tone="portrait" scale={hudScale} />
           </View>
         </View>
         <View style={styles.hudRow2}>
-          <BoardControls ids={PORTRAIT_PLACEMENT.row2} vm={vm} actions={actions} tone="portrait" />
+          <BoardControls ids={PORTRAIT_PLACEMENT.row2} vm={vm} actions={actions} tone="portrait" scale={hudScale} />
         </View>
       </View>
 
@@ -102,14 +110,14 @@ export default function PortraitLayout({ vm, actions }) {
             <Text style={styles.turnCardText} numberOfLines={4}>{vm.topTurnText}</Text>
           </View>
           <View style={styles.northSlot}>
-            <SeatPod seat={vm.seatFor('north')} vm={vm} variant="portrait" />
+            <SeatPod seat={vm.seatFor('north')} vm={vm} variant="portrait" scale={portraitScale} />
           </View>
-          <TrumpCard vm={vm} />
+          <TrumpCard vm={vm} scale={portraitScale} />
         </View>
 
         <View style={styles.middleRow}>
           <View style={styles.sidePod}>
-            <SeatPod seat={vm.seatFor('west')} vm={vm} variant="portrait" />
+            <SeatPod seat={vm.seatFor('west')} vm={vm} variant="portrait" scale={portraitScale} />
           </View>
           <View style={styles.center}>
             {showTrickTable ? (
@@ -131,26 +139,26 @@ export default function PortraitLayout({ vm, actions }) {
                     {renderTrickSlot('south', trickSource)}
                   </View>
                   <View style={styles.tableNoticeSlot} pointerEvents="none">
-                    <TableNotice vm={vm} />
+                    <TableNotice vm={vm} scale={portraitScale} />
                   </View>
                 </View>
-                <SelectionHint vm={vm} />
+                <SelectionHint vm={vm} scale={portraitScale} />
               </View>
             ) : (
-              <PhasePanel vm={vm} actions={actions} tone="portrait" />
+              <PhasePanel vm={vm} actions={actions} tone="portrait" scale={portraitScale} />
             )}
           </View>
           <View style={styles.sidePod}>
-            <SeatPod seat={vm.seatFor('east')} vm={vm} variant="portrait" />
+            <SeatPod seat={vm.seatFor('east')} vm={vm} variant="portrait" scale={portraitScale} />
           </View>
         </View>
 
         <View style={styles.southRow}>
-          <SeatPod seat={vm.seatFor('south')} vm={vm} variant="portrait" />
+          <SeatPod seat={vm.seatFor('south')} vm={vm} variant="portrait" scale={portraitScale} />
         </View>
 
         <View style={styles.floatingActionSlot} pointerEvents="box-none">
-          <PrimaryAction vm={vm} actions={actions} tone="portrait" />
+          <PrimaryAction vm={vm} actions={actions} tone="portrait" scale={portraitScale} />
         </View>
       </View>
 
@@ -165,6 +173,7 @@ export default function PortraitLayout({ vm, actions }) {
               key={card.id}
               card={card}
               size="hand"
+              scale={portraitScale}
               cardWidth={handCardWidth}
               compact={compactHand}
               selectable={!vm.isMySeatPaused}
@@ -184,27 +193,29 @@ export default function PortraitLayout({ vm, actions }) {
       </View>
 
       <View style={styles.exitRow}>
-        <BoardControls ids={PORTRAIT_PLACEMENT.bottom} vm={vm} actions={actions} tone="portrait" />
+        <BoardControls ids={PORTRAIT_PLACEMENT.bottom} vm={vm} actions={actions} tone="portrait" scale={hudScale} />
       </View>
     </View>
   );
 }
 
-const createStyles = (theme) => StyleSheet.create({
+const createStyles = (theme, scale = 1) => {
+  const s = (n) => Math.round(n * scale);
+  return StyleSheet.create({
   board: {
-    backgroundColor: theme.card, borderRadius: 22, padding: 12, width: '100%',
-    maxWidth: 480, alignSelf: 'center', borderWidth: 2, borderColor: theme.cardBorder,
+    backgroundColor: theme.card, borderRadius: s(22), padding: s(12), width: '100%',
+    maxWidth: s(480), alignSelf: 'center', borderWidth: 2, borderColor: theme.cardBorder,
   },
   hud: {
-    backgroundColor: theme.surface, borderRadius: 14, padding: 10,
-    borderWidth: 1, borderColor: theme.surfaceBorder, marginBottom: 8,
+    backgroundColor: theme.surface, borderRadius: s(14), padding: s(10),
+    borderWidth: 1, borderColor: theme.surfaceBorder, marginBottom: s(8),
   },
-  hudRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  hudRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: s(8) },
   hudInfo: { flex: 1 },
-  hudTitle: { color: theme.text, fontSize: 15, fontWeight: '900' },
-  hudAttackerPoints: { color: theme.warnText, fontSize: 12, fontWeight: '800', marginTop: 2 },
-  hudRowActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  hudRow2: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  hudTitle: { color: theme.text, fontSize: s(15), fontWeight: '900' },
+  hudAttackerPoints: { color: theme.warnText, fontSize: s(12), fontWeight: '800', marginTop: 2 },
+  hudRowActions: { flexDirection: 'row', alignItems: 'center', gap: s(6) },
+  hudRow2: { flexDirection: 'row', flexWrap: 'wrap', gap: s(6), marginTop: s(8) },
   takeOverBanner: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1,
@@ -230,20 +241,20 @@ const createStyles = (theme) => StyleSheet.create({
   },
   topRow: { flexDirection: 'row', alignItems: 'stretch', justifyContent: 'space-between', gap: 6, marginBottom: 8 },
   turnCard: {
-    width: 88, minHeight: 82, backgroundColor: theme.heroBg, borderWidth: 1,
-    borderColor: theme.heroBorder, borderRadius: 10, padding: 6,
+    width: s(88), minHeight: s(82), backgroundColor: theme.heroBg, borderWidth: 1,
+    borderColor: theme.heroBorder, borderRadius: s(10), padding: s(6),
     justifyContent: 'center', alignItems: 'center',
   },
-  turnCardText: { color: theme.heroSub, fontSize: 11, fontWeight: '800', lineHeight: 15, textAlign: 'center' },
+  turnCardText: { color: theme.heroSub, fontSize: s(11), fontWeight: '800', lineHeight: s(15), textAlign: 'center' },
   northSlot: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  middleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 },
-  sidePod: { width: 92, alignItems: 'center' },
+  middleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: s(4) },
+  sidePod: { width: s(92), alignItems: 'center' },
   center: {
-    flex: 1, minHeight: 224, backgroundColor: theme.centerBg, borderRadius: 14,
-    padding: 8, justifyContent: 'center',
+    flex: 1, minHeight: s(224), backgroundColor: theme.centerBg, borderRadius: s(14),
+    padding: s(8), justifyContent: 'center',
   },
-  centerTitle: { color: theme.text, fontSize: 13, fontWeight: '900', textAlign: 'center', marginBottom: 4 },
-  trickStage: { position: 'relative', width: '100%', height: 196 },
+  centerTitle: { color: theme.text, fontSize: s(13), fontWeight: '900', textAlign: 'center', marginBottom: 4 },
+  trickStage: { position: 'relative', width: '100%', height: s(196) },
   trickAnchor: { position: 'absolute', zIndex: 10 },
   anchorNorth: { top: 0, left: 0, right: 0, alignItems: 'center' },
   anchorSouth: { bottom: 0, left: 0, right: 0, alignItems: 'center' },
@@ -261,11 +272,12 @@ const createStyles = (theme) => StyleSheet.create({
     position: 'absolute', bottom: 8, left: 16, right: 16,
     alignItems: 'center', zIndex: 40, elevation: 10,
   },
-  handSection: { marginTop: 10 },
-  handTitle: { color: theme.text, fontSize: 12, fontWeight: '800', marginBottom: 6 },
+  handSection: { marginTop: s(10) },
+  handTitle: { color: theme.text, fontSize: s(12), fontWeight: '800', marginBottom: s(6) },
   handRow: {
     flexDirection: 'row', justifyContent: 'center', alignItems: 'flex-end',
-    paddingTop: 18, paddingHorizontal: 4, minHeight: 108,
+    paddingTop: s(18), paddingHorizontal: 4, minHeight: s(108),
   },
-  exitRow: { alignItems: 'center', marginTop: 12 },
-});
+  exitRow: { alignItems: 'center', marginTop: s(12) },
+  });
+};

@@ -427,7 +427,7 @@ export const translations = {
     'theme.label': 'Color Theme',
     'theme.classic': 'Classic',
     'theme.twilight': 'Twilight',
-    'theme.sunshine': 'Sunshine',
+    'theme.sunshine': 'Emerald Felt',
 
     'host.offlineTitle': 'Host is offline — take over Host controls to save or advance.',
     'host.takeOverBtn': '👑 Take Over Host Role',
@@ -892,7 +892,7 @@ export const translations = {
     'theme.label': '色彩主題',
     'theme.classic': '經典',
     'theme.twilight': '晴空',
-    'theme.sunshine': '陽光',
+    'theme.sunshine': '翡翠牌桌',
 
     'host.offlineTitle': '房主目前離線 — 可接手房主權限以儲存或推進對局。',
     'host.takeOverBtn': '👑 接手房主權限',

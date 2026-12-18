@@ -6,9 +6,9 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { PHASES, SUIT_SYMBOL } from '../../../core/engines/fortyScoresEngine.js';
 import { useTheme } from '../../../theme/ThemeContext';
 
-export default function PhasePanel({ vm, actions, tone = 'portrait' }) {
+export default function PhasePanel({ vm, actions, tone = 'portrait', scale = 1 }) {
   const { theme } = useTheme();
-  const styles = useMemo(() => createStyles(theme, tone), [theme, tone]);
+  const styles = useMemo(() => createStyles(theme, tone, scale), [theme, tone, scale]);
   const { gs, phase, t, playerName } = vm;
 
   if (phase === PHASES.PLAYING || vm.showingFinalTrick) return null;
@@ -238,57 +238,58 @@ export default function PhasePanel({ vm, actions, tone = 'portrait' }) {
   return wrap(<Text style={styles.hint}>{t('board.waiting', { name: '…' })}</Text>);
 }
 
-const createStyles = (theme, tone) => {
+const createStyles = (theme, tone, scale = 1) => {
   const isLandscape = tone === 'landscape';
+  const s = (n) => Math.round(n * scale);
   return StyleSheet.create({
     overlayCard: {
       backgroundColor: 'rgba(15, 23, 42, 0.9)',
       borderWidth: 1.5,
       borderColor: 'rgba(255,255,255,0.22)',
-      borderRadius: 14,
-      paddingHorizontal: 14,
-      paddingVertical: 10,
+      borderRadius: s(14),
+      paddingHorizontal: s(14),
+      paddingVertical: s(10),
       alignItems: 'center',
-      maxWidth: 380,
-      gap: 4,
+      maxWidth: s(380),
+      gap: s(4),
     },
     title: {
       color: isLandscape ? '#F8FAFC' : theme.text,
-      fontSize: 14,
+      fontSize: s(14),
       fontWeight: '900',
       textAlign: 'center',
     },
     progress: {
       color: isLandscape ? '#7DD3FC' : theme.accent,
-      fontSize: 12,
+      fontSize: s(12),
       fontWeight: '800',
       textAlign: 'center',
       marginTop: 2,
     },
     highlight: {
       color: isLandscape ? '#FDE047' : theme.warnText,
-      fontSize: 13,
+      fontSize: s(13),
       fontWeight: '800',
       textAlign: 'center',
       marginTop: 2,
     },
     statsLine: {
       color: isLandscape ? '#E2E8F0' : theme.text,
-      fontSize: 11,
+      fontSize: s(11),
       fontWeight: '700',
       textAlign: 'center',
       marginTop: 2,
     },
     hint: {
       color: isLandscape ? '#CBD5E1' : theme.subtleText,
-      fontSize: 11,
+      fontSize: s(11),
       fontWeight: '600',
       textAlign: 'center',
       marginTop: 2,
     },
     countdown: {
       color: '#FBBF24',
-      fontSize: 16,
+      fontSize: s(16),
       fontWeight: '900',
       textAlign: 'center',
       marginTop: 2,
@@ -298,29 +299,29 @@ const createStyles = (theme, tone) => {
       flexWrap: 'wrap',
       justifyContent: 'center',
       alignItems: 'center',
-      gap: 8,
-      marginTop: 6,
+      gap: s(8),
+      marginTop: s(6),
     },
     readyBox: {
       alignItems: 'center',
-      gap: 6,
-      marginTop: 6,
+      gap: s(6),
+      marginTop: s(6),
     },
     readyRoster: {
       flexDirection: 'row',
       flexWrap: 'wrap',
       justifyContent: 'center',
-      gap: 5,
+      gap: s(5),
     },
     readyChip: {
       color: isLandscape ? '#F8FAFC' : theme.text,
       backgroundColor: isLandscape ? 'rgba(255,255,255,0.1)' : theme.surface,
       borderWidth: 1,
       borderColor: isLandscape ? 'rgba(255,255,255,0.18)' : theme.surfaceBorder,
-      borderRadius: 8,
-      paddingHorizontal: 7,
-      paddingVertical: 3,
-      fontSize: 11,
+      borderRadius: s(8),
+      paddingHorizontal: s(7),
+      paddingVertical: s(3),
+      fontSize: s(11),
       fontWeight: '700',
     },
     readyChipOn: {
@@ -331,41 +332,41 @@ const createStyles = (theme, tone) => {
       backgroundColor: isLandscape ? '#10B981' : theme.primaryBtn,
       borderWidth: 1.5,
       borderColor: isLandscape ? '#34D399' : theme.primaryBorder,
-      borderRadius: 10,
-      paddingVertical: 8,
-      paddingHorizontal: 14,
+      borderRadius: s(10),
+      paddingVertical: s(8),
+      paddingHorizontal: s(14),
       alignItems: 'center',
-      marginTop: 4,
+      marginTop: s(4),
     },
-    primaryText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+    primaryText: { color: '#FFFFFF', fontSize: s(12), fontWeight: '800' },
     secondary: {
       backgroundColor: isLandscape ? 'rgba(255,255,255,0.16)' : theme.secondaryBtn,
       borderWidth: 1.5,
       borderColor: isLandscape ? 'rgba(255,255,255,0.28)' : theme.secondaryBorder,
-      borderRadius: 10,
-      paddingVertical: 7,
-      paddingHorizontal: 12,
+      borderRadius: s(10),
+      paddingVertical: s(7),
+      paddingHorizontal: s(12),
       alignItems: 'center',
-      marginTop: 4,
+      marginTop: s(4),
     },
     secondaryText: {
       color: isLandscape ? '#F8FAFC' : theme.secondaryText,
-      fontSize: 12,
+      fontSize: s(12),
       fontWeight: '800',
     },
     danger: {
       backgroundColor: isLandscape ? '#DC2626' : theme.dangerBg,
       borderWidth: 1.5,
       borderColor: isLandscape ? '#F87171' : theme.dangerBorder,
-      borderRadius: 10,
-      paddingVertical: 7,
-      paddingHorizontal: 12,
+      borderRadius: s(10),
+      paddingVertical: s(7),
+      paddingHorizontal: s(12),
       alignItems: 'center',
-      marginTop: 4,
+      marginTop: s(4),
     },
     dangerText: {
       color: isLandscape ? '#FFFFFF' : theme.dangerText,
-      fontSize: 12,
+      fontSize: s(12),
       fontWeight: '800',
     },
     disabled: { opacity: 0.45 },

@@ -27,22 +27,30 @@ export default function LandscapeLayout({ vm, actions }) {
   const width = isRotated ? rawHeight : rawWidth;
   const height = isRotated ? rawWidth : rawHeight;
   const compactHeight = height < 500;
+  const rawScale = Math.min(height / 400, width / 850);
+  const uiScale = Math.max(0.92, Math.min(1.85, rawScale));
+  const hudScale = Math.max(0.95, Math.min(1.4, rawScale));
   const flickAnim = useRef(new Animated.Value(0)).current;
   const styles = useMemo(
-    () => createStyles(theme, compactHeight, width),
-    [theme, compactHeight, width],
+    () => createStyles(theme, compactHeight, width, uiScale, hudScale),
+    [theme, compactHeight, width, uiScale, hudScale],
   );
 
   const { gs, phase, t, myHand } = vm;
 
-  // Spacious horizontal fan even with 16+ cards during burying.
-  const handCardWidth = myHand.length > 15 ? 44 : compactHeight ? 46 : 56;
-  const handCardHeight = myHand.length > 15 ? 58 : compactHeight ? 60 : 78;
-  const sideAllowance = width < 720 ? 220 : 340;
-  const availableHandWidth = Math.max(220, Math.min(width - sideAllowance, 860));
+  // Spacious horizontal fan scaled proportionally across 6" phone → 14" iPad → 24" monitor.
+  const baseCardW = myHand.length > 15 ? 44 : compactHeight ? 46 : 56;
+  const baseCardH = myHand.length > 15 ? 58 : compactHeight ? 60 : 78;
+  const handCardWidth = Math.round(baseCardW * uiScale);
+  const handCardHeight = Math.round(baseCardH * uiScale);
+  const sideAllowance = Math.round((width < 720 ? 220 : 320) * uiScale);
+  const availableHandWidth = Math.max(220, width - sideAllowance);
   const exposed = Math.max(
-    18,
-    Math.min(44, Math.floor((availableHandWidth - handCardWidth) / Math.max(1, myHand.length - 1))),
+    Math.round(18 * uiScale),
+    Math.min(
+      Math.round(44 * uiScale),
+      Math.floor((availableHandWidth - handCardWidth) / Math.max(1, myHand.length - 1)),
+    ),
   );
   const overlap = myHand.length > 1 ? -(handCardWidth - exposed) : 0;
 
@@ -79,6 +87,7 @@ export default function LandscapeLayout({ vm, actions }) {
               key={card.id}
               card={card}
               size={compactHeight ? 'mini' : 'trick'}
+              scale={uiScale}
               fan
               fanOverlap={-18}
               index={idx}
@@ -134,7 +143,7 @@ export default function LandscapeLayout({ vm, actions }) {
               style={styles.hudScroll}
               contentContainerStyle={styles.hudGroupLeft}
             >
-              <BoardControls ids={LANDSCAPE_PLACEMENT.topLeft} vm={vm} actions={actions} tone="landscape" />
+              <BoardControls ids={LANDSCAPE_PLACEMENT.topLeft} vm={vm} actions={actions} tone="landscape" scale={hudScale} />
             </ScrollView>
             <View style={styles.hudGroupRight}>
               <View style={styles.scoreBadge}>
@@ -170,17 +179,17 @@ export default function LandscapeLayout({ vm, actions }) {
           <View style={styles.northRow}>
             <View style={styles.northSpacer} />
             <View style={styles.northCenter}>
-              <SeatPod seat={vm.seatFor('north')} vm={vm} variant="landscape" />
+              <SeatPod seat={vm.seatFor('north')} vm={vm} variant="landscape" scale={uiScale} />
             </View>
             <View style={styles.northRight}>
-              <TrumpCard vm={vm} compact={compactHeight} />
+              <TrumpCard vm={vm} compact={compactHeight} scale={Math.min(uiScale, 1.55)} />
             </View>
           </View>
 
           {/* Middle Table Arena: West Seat | Center Drop Zones / PhasePanel | East Seat */}
           <View style={styles.arenaRow}>
             <View style={styles.sideCol}>
-              <SeatPod seat={vm.seatFor('west')} vm={vm} variant="landscapeSide" />
+              <SeatPod seat={vm.seatFor('west')} vm={vm} variant="landscapeSide" scale={uiScale} />
             </View>
 
             <View style={styles.centerArena}>
@@ -202,18 +211,18 @@ export default function LandscapeLayout({ vm, actions }) {
                     <View style={styles.dropSouth}>{renderTrickDropZone('south')}</View>
                   </View>
                   <View style={styles.noticeOverlay} pointerEvents="none">
-                    <TableNotice vm={vm} onDark />
+                    <TableNotice vm={vm} onDark scale={uiScale} />
                   </View>
                 </>
               ) : (
                 <View style={styles.overlayWrap}>
-                  <PhasePanel vm={vm} actions={actions} tone="landscape" />
+                  <PhasePanel vm={vm} actions={actions} tone="landscape" scale={uiScale} />
                 </View>
               )}
             </View>
 
             <View style={styles.sideCol}>
-              <SeatPod seat={vm.seatFor('east')} vm={vm} variant="landscapeSide" />
+              <SeatPod seat={vm.seatFor('east')} vm={vm} variant="landscapeSide" scale={uiScale} />
             </View>
           </View>
 
@@ -224,14 +233,15 @@ export default function LandscapeLayout({ vm, actions }) {
                 vm={vm}
                 actions={actions}
                 tone="landscape"
+                scale={Math.min(uiScale, 1.55)}
                 onBeforeCommit={triggerFlickThen}
               />
-              <SelectionHint vm={vm} onDark />
+              <SelectionHint vm={vm} onDark scale={uiScale} />
             </View>
 
             <View style={styles.handLine}>
               <View style={styles.handSideLeft}>
-                <SeatPod seat={vm.seatFor('south')} vm={vm} variant="landscape" />
+                <SeatPod seat={vm.seatFor('south')} vm={vm} variant="landscape" scale={uiScale} />
                 <Text style={styles.handCountMeta}>
                   {t('game.hand.title')} ({myHand.length})
                   {gs.dealtCount != null && gs.dealtCount < 48 ? ` • ${gs.dealtCount}/48` : ''}
@@ -242,7 +252,7 @@ export default function LandscapeLayout({ vm, actions }) {
                 horizontal
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.handScrollContent}
-                style={styles.handScroll}
+                style={[styles.handScroll, { maxHeight: handCardHeight + Math.round((compactHeight ? 24 : 32) * uiScale) }]}
               >
                 <View style={styles.handRow}>
                   {myHand.map((card, idx) => {
@@ -253,14 +263,16 @@ export default function LandscapeLayout({ vm, actions }) {
                         key={card.id}
                         isSelected={isSelected}
                         flickAnim={flickAnim}
+                        scale={uiScale}
                         style={{
-                          marginLeft: idx === 0 ? 0 : (gap ? 10 : overlap),
+                          marginLeft: idx === 0 ? 0 : (gap ? Math.round(10 * uiScale) : overlap),
                           zIndex: isSelected ? 99 : idx + 1,
                         }}
                       >
                         <FortyCard
                           card={card}
                           size="hand"
+                          scale={uiScale}
                           cardWidth={handCardWidth}
                           cardHeight={handCardHeight}
                           compact={compactHeight || myHand.length > 15}
@@ -279,7 +291,7 @@ export default function LandscapeLayout({ vm, actions }) {
               </ScrollView>
 
               <View style={styles.handSideRight}>
-                <BoardControls ids={LANDSCAPE_PLACEMENT.bottomRight} vm={vm} actions={actions} tone="landscape" />
+                <BoardControls ids={LANDSCAPE_PLACEMENT.bottomRight} vm={vm} actions={actions} tone="landscape" scale={hudScale} />
               </View>
             </View>
           </View>
@@ -289,7 +301,10 @@ export default function LandscapeLayout({ vm, actions }) {
   );
 }
 
-const createStyles = (theme, compactHeight, width) => StyleSheet.create({
+const createStyles = (theme, compactHeight, width, uiScale = 1, hudScale = 1) => {
+  const s = (n) => Math.round(n * uiScale);
+  const h = (n) => Math.round(n * hudScale);
+  return StyleSheet.create({
   root: { flex: 1, width: '100%', height: '100%', alignSelf: 'stretch' },
   rotateBanner: {
     backgroundColor: '#FEF3C7', borderColor: '#F59E0B', borderWidth: 1,
@@ -344,16 +359,16 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
   hudGroupRight: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 4 },
   scoreBadge: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: theme.landscapeHudBg,
-    borderRadius: 8, paddingHorizontal: 6, paddingVertical: 4, gap: 4,
+    borderRadius: h(8), paddingHorizontal: h(6), paddingVertical: h(4), gap: h(4),
   },
-  scoreRed: { color: '#FCA5A5', fontSize: 10.5, fontWeight: '800' },
-  scoreBlue: { color: '#93C5FD', fontSize: 10.5, fontWeight: '800' },
-  scoreDivider: { color: 'rgba(255,255,255,0.35)', fontSize: 10 },
+  scoreRed: { color: '#FCA5A5', fontSize: Math.round(10.5 * hudScale), fontWeight: '800' },
+  scoreBlue: { color: '#93C5FD', fontSize: Math.round(10.5 * hudScale), fontWeight: '800' },
+  scoreDivider: { color: 'rgba(255,255,255,0.35)', fontSize: h(10) },
   pointsBadge: {
     backgroundColor: 'rgba(250, 204, 21, 0.18)', borderWidth: 1,
-    borderColor: 'rgba(250, 204, 21, 0.5)', borderRadius: 8, paddingHorizontal: 6, paddingVertical: 4,
+    borderColor: 'rgba(250, 204, 21, 0.5)', borderRadius: h(8), paddingHorizontal: h(6), paddingVertical: h(4),
   },
-  pointsBadgeText: { color: '#FDE047', fontSize: 10.5, fontWeight: '800' },
+  pointsBadgeText: { color: '#FDE047', fontSize: Math.round(10.5 * hudScale), fontWeight: '800' },
   saveToast: {
     position: 'absolute', top: compactHeight ? 34 : 42, alignSelf: 'center',
     backgroundColor: '#065F46', borderWidth: 1, borderColor: '#34D399',
@@ -381,20 +396,20 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     gap: 6,
   },
-  sideCol: { width: width < 720 ? 114 : 156, alignItems: 'center', justifyContent: 'center' },
+  sideCol: { width: s(width < 720 ? 114 : 156), alignItems: 'center', justifyContent: 'center' },
   centerArena: {
-    flex: 1, height: '100%', minHeight: 0, borderRadius: 16,
+    flex: 1, height: '100%', minHeight: 0, borderRadius: s(16),
     borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)',
     backgroundColor: 'rgba(0, 0, 0, 0.14)', alignItems: 'center',
-    justifyContent: 'center', padding: 4, position: 'relative',
+    justifyContent: 'center', padding: s(4), position: 'relative',
   },
   centerWatermarkWrap: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   watermarkTitle: {
-    color: 'rgba(255, 255, 255, 0.22)', fontSize: compactHeight ? 13 : 16,
+    color: 'rgba(255, 255, 255, 0.22)', fontSize: s(compactHeight ? 13 : 16),
     fontWeight: '900', letterSpacing: 1,
   },
   watermarkTurn: {
-    color: 'rgba(226, 232, 240, 0.88)', fontSize: 11, fontWeight: '700',
+    color: 'rgba(226, 232, 240, 0.88)', fontSize: s(11), fontWeight: '700',
     marginTop: 2, textAlign: 'center',
   },
   dropCross: { width: '100%', height: '100%', justifyContent: 'space-between', alignItems: 'center' },
@@ -416,33 +431,34 @@ const createStyles = (theme, compactHeight, width) => StyleSheet.create({
 
   southArea: { flexShrink: 0, marginTop: compactHeight ? 2 : 4 },
   actionRow: {
-    height: compactHeight ? 28 : 36, flexDirection: 'row', alignItems: 'center',
-    justifyContent: 'center', gap: 10, marginBottom: 2,
+    height: s(compactHeight ? 28 : 36), flexDirection: 'row', alignItems: 'center',
+    justifyContent: 'center', gap: s(10), marginBottom: 2,
   },
   handLine: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: s(8),
   },
   handSideLeft: {
     alignItems: 'flex-start',
     justifyContent: 'flex-end',
     gap: 2,
     paddingBottom: 2,
-    maxWidth: width < 720 ? 140 : 210,
+    maxWidth: s(width < 720 ? 140 : 210),
   },
   handSideRight: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'flex-end',
-    gap: 6,
+    gap: h(6),
     paddingBottom: 4,
   },
-  handScroll: { flex: 1, maxHeight: compactHeight ? 82 : 106 },
+  handScroll: { flex: 1 },
   handScrollContent: {
-    flexGrow: 1, justifyContent: 'center', paddingTop: compactHeight ? 16 : 20, paddingBottom: 2, paddingHorizontal: 6,
+    flexGrow: 1, justifyContent: 'center', paddingTop: s(compactHeight ? 16 : 20), paddingBottom: 2, paddingHorizontal: 6,
   },
   handRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center' },
-  handCountMeta: { color: '#CBD5E1', fontSize: 10, fontWeight: '700' },
-});
+  handCountMeta: { color: '#CBD5E1', fontSize: s(10), fontWeight: '700' },
+  });
+};

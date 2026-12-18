@@ -4,33 +4,51 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { SUIT_SYMBOL } from '../../../core/engines/fortyScoresEngine.js';
 
-export default function TrumpCard({ vm, compact = false }) {
+export default function TrumpCard({ vm, compact = false, scale = 1 }) {
   const { gs, trumpIsRed, t, playerName } = vm;
+  const s = (n) => Math.round(n * scale);
+  const baseW = compact ? 72 : 90;
+  const baseH = compact ? 58 : 84;
+  const baseSuit = compact ? 21 : 28;
 
   return (
-    <View style={[styles.card, compact && styles.cardCompact]}>
-      <Text style={styles.label}>{t('board.trump')}</Text>
+    <View
+      style={[
+        styles.card,
+        {
+          width: s(baseW),
+          minHeight: s(baseH),
+          borderRadius: s(11),
+          paddingHorizontal: s(compact ? 5 : 6),
+          paddingVertical: s(compact ? 3 : 5),
+        },
+      ]}
+    >
+      <Text style={[styles.label, { fontSize: s(8) }]}>{t('board.trump')}</Text>
       <View style={styles.suitLevelWrap}>
         <Text
           style={[
             styles.suit,
-            compact && styles.suitCompact,
-            { color: trumpIsRed ? '#DC2626' : '#0F172A' },
+            {
+              fontSize: s(baseSuit),
+              lineHeight: s(baseSuit + 2),
+              color: trumpIsRed ? '#DC2626' : '#0F172A',
+            },
           ]}
         >
           {gs.trumpSuit ? (SUIT_SYMBOL[gs.trumpSuit] || gs.trumpSuit) : '—'}
         </Text>
-        <Text style={styles.level}>
+        <Text style={[styles.level, { fontSize: s(10), lineHeight: s(12) }]}>
           {t('board.handLevel')} {gs.handLevel || '—'}
         </Text>
       </View>
-      <Text style={styles.by} numberOfLines={1}>
+      <Text style={[styles.by, { fontSize: s(8), maxWidth: s(baseW - 10) }]} numberOfLines={1}>
         {gs.flippedBySeat
           ? t('board.flippedBy', { name: playerName(gs.flippedBySeat) })
           : (gs.trumpSuit ? t('board.trumpFromKitty') : '')}
       </Text>
       {gs.isKittyInvertedBanker ? (
-        <Text style={styles.inverted}>{t('board.inverted')}</Text>
+        <Text style={[styles.inverted, { fontSize: s(8) }]}>{t('board.inverted')}</Text>
       ) : null}
     </View>
   );
