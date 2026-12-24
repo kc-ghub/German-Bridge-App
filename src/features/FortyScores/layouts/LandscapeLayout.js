@@ -10,6 +10,7 @@ import { PHASES } from '../../../core/engines/fortyScoresEngine.js';
 import { useTheme } from '../../../theme/ThemeContext';
 import { LANDSCAPE_PLACEMENT } from '../boardControls';
 import BoardControls from '../components/BoardControls';
+import BombCelebration from '../components/BombCelebration';
 import FortyCard, { AnimatedDropSlot, AnimatedHandCard } from '../components/FortyCard';
 import PhasePanel from '../components/PhasePanel';
 import PrimaryAction from '../components/PrimaryAction';
@@ -243,6 +244,7 @@ export default function LandscapeLayout({ vm, actions }) {
                   <View style={styles.noticeOverlay} pointerEvents="none">
                     <TableNotice vm={vm} onDark scale={uiScale} />
                   </View>
+                  <BombCelebration vm={vm} scale={uiScale} />
                 </>
               ) : (
                 <View style={styles.overlayWrap}>

@@ -82,6 +82,7 @@ export default function useFortyFunController({
   const [dealNonce, setDealNonce] = useState(0);
   const [heldTrick, setHeldTrick] = useState(null);
   const [faultPreview, setFaultPreview] = useState(null);
+  const [bombEvent, setBombEvent] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [stallNow, setStallNow] = useState(Date.now());
   const [internalLayoutMode, setInternalLayoutMode] = useState(readInitialLayoutMode);
@@ -161,6 +162,9 @@ export default function useFortyFunController({
   const prevLastTrickKey = useRef(null);
   const revealedHandRef = useRef(null);
   const faultTimer = useRef(null);
+  const bombTimerRef = useRef(null);
+  const seenBombKeysRef = useRef(new Set());
+  const bombSeededRef = useRef(false);
   const autoNoFlipRef = useRef(false);
   const kittyFlash = useRef(new Animated.Value(1)).current;
   const kittyFlashLoop = useRef(null);
@@ -604,6 +608,98 @@ export default function useFortyFunController({
 
   // ── Shared derived values (computed once, used by every layout) ─────────
   const lastTrick = gs.lastTrick || null;
+
+  // Detect any newly played 4-of-a-kind bomb (1st–4th seat) for all 4 clients.
+  useEffect(() => {
+    const candidates = [];
+    (played || []).forEach((entry) => {
+      if (entry?.cards?.length === 4 && isBomb(entry.cards, gs)) {
+        candidates.push({
+          key: `${gs.handNumber || 0}:live:${entry.seat}:${entry.cards.map((c) => c.id).sort().join(',')}`,
+          seat: entry.seat,
+          rank: entry.cards[0].rank,
+        });
+      }
+    });
+    (lastTrick?.plays || []).forEach((entry) => {
+      if (entry?.cards?.length === 4 && isBomb(entry.cards, gs)) {
+        candidates.push({
+          key: `${gs.handNumber || 0}:last:${entry.seat}:${entry.cards.map((c) => c.id).sort().join(',')}`,
+          seat: entry.seat,
+          rank: entry.cards[0].rank,
+        });
+      }
+    });
+
+    if (!bombSeededRef.current) {
+      bombSeededRef.current = true;
+      candidates.forEach((c) => seenBombKeysRef.current.add(c.key));
+      return undefined;
+    }
+
+    const fresh = candidates.find((c) => !seenBombKeysRef.current.has(c.key));
+    if (!fresh) return undefined;
+
+    candidates.forEach((c) => seenBombKeysRef.current.add(c.key));
+    soundManager.playBombImpact?.();
+    setBombEvent({ id: `${fresh.key}:${Date.now()}`, seat: fresh.seat, rank: fresh.rank });
+    if (bombTimerRef.current) clearTimeout(bombTimerRef.current);
+    bombTimerRef.current = setTimeout(() => setBombEvent(null), 1450);
+    return undefined;
+  }, [gs.handNumber, played, lastTrick]);
+
+  useEffect(() => () => {
+    if (bombTimerRef.current) clearTimeout(bombTimerRef.current);
+  }, []);
+
+  // Legal 4-of-a-kind bombs in the player's hand for the current turn (auto-select helper).
+  const legalBombs = (() => {
+    if (phase !== PHASES.PLAYING || !isMyTurn || mySeat == null) return [];
+    const canPlayBombThisTurn = (() => {
+      if (played.length === 0) return true;
+      const lead = played[0];
+      if (lead.type === 'BOMB') return true;
+      if (lead.type === 'THROW' && lead.cards?.length === 4) {
+        const ledSuit = effectiveSuit(lead.cards[0], gs, lead.seat);
+        return !myHand.some((card) => effectiveSuit(card, gs, mySeat) === ledSuit);
+      }
+      return false;
+    })();
+    if (!canPlayBombThisTurn) return [];
+
+    const byRank = new Map();
+    for (const card of myHand) {
+      if (isJoker(card)) continue;
+      if (!byRank.has(card.rank)) byRank.set(card.rank, []);
+      byRank.get(card.rank).push(card);
+    }
+
+    const found = [];
+    for (const [rank, group] of byRank.entries()) {
+      if (group.length === 4 && isBomb(group, gs)) {
+        found.push({
+          rank,
+          value: group[0].value || 0,
+          ids: group.map((c) => c.id),
+        });
+      }
+    }
+    return found.sort((a, b) => a.value - b.value);
+  })();
+
+  const selectedSetKey = selected.length === 4 ? [...selected].sort().join(',') : '';
+  const currentBombIdx = selectedSetKey
+    ? legalBombs.findIndex((b) => [...b.ids].sort().join(',') === selectedSetKey)
+    : -1;
+  const nextBomb = legalBombs.length > 0
+    ? legalBombs[currentBombIdx >= 0 ? (currentBombIdx + 1) % legalBombs.length : 0]
+    : null;
+
+  const selectNextBomb = () => {
+    if (!nextBomb || isMySeatPaused) return;
+    soundManager.playCardSelect?.();
+    setSelected(nextBomb.ids);
+  };
   const trumpIsRed = gs.trumpSuit === 'H' || gs.trumpSuit === 'D';
   const requireAllReady = gs.config?.requireAllReady !== false;
   const readyPlayers = Array.isArray(gs.readyNextRoundPlayers) ? gs.readyNextRoundPlayers : [];
@@ -732,6 +828,9 @@ export default function useFortyFunController({
     selected,
     selectedCards,
     selectionInfo,
+    legalBombs,
+    nextBomb,
+    bombEvent,
     isTrumpCard,
     firstSideIndex,
     // burying / kitty
@@ -770,6 +869,7 @@ export default function useFortyFunController({
 
   const actions = {
     toggleCard,
+    selectNextBomb,
     flipTrump: handleFlipTrump,
     playSelected: () => commit((s) => playCards(s, mySeat, selected)),
     burySelected: () => commit((s) => buryKitty(s, mySeat, selected)),

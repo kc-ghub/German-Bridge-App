@@ -6,6 +6,7 @@ import { PHASES, SUIT_SYMBOL } from '../../../core/engines/fortyScoresEngine.js'
 import { useTheme } from '../../../theme/ThemeContext';
 import { PORTRAIT_PLACEMENT } from '../boardControls';
 import BoardControls from '../components/BoardControls';
+import BombCelebration from '../components/BombCelebration';
 import FortyCard from '../components/FortyCard';
 import PhasePanel from '../components/PhasePanel';
 import PrimaryAction from '../components/PrimaryAction';
@@ -140,6 +141,7 @@ export default function PortraitLayout({ vm, actions }) {
                   <View style={styles.tableNoticeSlot} pointerEvents="none">
                     <TableNotice vm={vm} scale={portraitScale} />
                   </View>
+                  <BombCelebration vm={vm} scale={portraitScale} />
                 </View>
                 <SelectionHint vm={vm} scale={portraitScale} />
               </View>
