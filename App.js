@@ -2429,18 +2429,31 @@ function AppContent() {
     );
   }
 
+  const isFortyPortraitActive = Boolean(
+    currentRoom
+    && currentRoom.status === 'playing'
+    && currentRoom.game_type === 'forty_scores'
+    && fortyLayoutMode === 'portrait',
+  );
+
   return (
     <ErrorBoundary>
     <ScrollView
       contentContainerStyle={[
         styles.container,
         { backgroundColor: theme.backdrop },
-        Platform.OS === 'web' && {
+        isFortyPortraitActive && { paddingHorizontal: 0, paddingVertical: 8 },
+        Platform.OS === 'web' && (isFortyPortraitActive ? {
+          paddingTop: 'max(8px, var(--sai-top, 0px))',
+          paddingRight: 'var(--sai-right, 0px)',
+          paddingBottom: 'max(12px, var(--sai-bottom, 0px))',
+          paddingLeft: 'var(--sai-left, 0px)',
+        } : {
           paddingTop: 'max(20px, var(--sai-top, 0px))',
           paddingRight: 'max(20px, var(--sai-right, 0px))',
           paddingBottom: 'max(20px, var(--sai-bottom, 0px))',
           paddingLeft: 'max(20px, var(--sai-left, 0px))',
-        },
+        }),
       ]}
       keyboardShouldPersistTaps="handled"
     >

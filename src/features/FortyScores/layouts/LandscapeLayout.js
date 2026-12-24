@@ -1,7 +1,7 @@
 // src/features/FortyScores/layouts/LandscapeLayout.js
 // Thin Landscape table layout for 40 Fun — pure 2D Flexbox, fixed table heights,
 // theme-driven wood/felt tokens, and shared building blocks.
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Animated, Easing, Platform, ScrollView, StyleSheet, Text,
   TouchableOpacity, View, useWindowDimensions,
@@ -31,6 +31,7 @@ export default function LandscapeLayout({ vm, actions }) {
   const uiScale = Math.max(0.92, Math.min(1.85, rawScale));
   const hudScale = Math.max(0.95, Math.min(1.4, rawScale));
   const flickAnim = useRef(new Animated.Value(0)).current;
+  const [handContainerWidth, setHandContainerWidth] = useState(0);
   const styles = useMemo(
     () => createStyles(theme, compactHeight, width, uiScale, hudScale),
     [theme, compactHeight, width, uiScale, hudScale],
@@ -38,21 +39,23 @@ export default function LandscapeLayout({ vm, actions }) {
 
   const { gs, phase, t, myHand } = vm;
 
-  // Spacious horizontal fan scaled proportionally across 6" phone → 14" iPad → 24" monitor.
-  const baseCardW = myHand.length > 15 ? 44 : compactHeight ? 46 : 56;
-  const baseCardH = myHand.length > 15 ? 58 : compactHeight ? 60 : 78;
+  // Enlarged hand cards + exact measured overlap so 12 and 16 cards fit with zero right-edge clipping.
+  const baseCardW = myHand.length > 15 ? 48 : compactHeight ? 52 : 60;
+  const baseCardH = myHand.length > 15 ? 70 : compactHeight ? 74 : 92;
   const handCardWidth = Math.round(baseCardW * uiScale);
   const handCardHeight = Math.round(baseCardH * uiScale);
-  const sideAllowance = Math.round((width < 720 ? 220 : 320) * uiScale);
-  const availableHandWidth = Math.max(220, width - sideAllowance);
-  const exposed = Math.max(
-    Math.round(18 * uiScale),
-    Math.min(
-      Math.round(44 * uiScale),
-      Math.floor((availableHandWidth - handCardWidth) / Math.max(1, myHand.length - 1)),
-    ),
-  );
+  const hasTrumpGap = vm.firstSideIndex > 0 && vm.firstSideIndex < myHand.length;
+  const trumpGapExtra = hasTrumpGap ? Math.round(10 * uiScale) : 0;
+  const fallbackHandWidth = Math.max(220, width - Math.round((width < 720 ? 320 : 420) * uiScale));
+  const usableHandWidth = Math.max(handCardWidth, (handContainerWidth > 0 ? handContainerWidth : fallbackHandWidth) - 12);
+  const maxExposed = Math.round(44 * uiScale);
+  const fitExposed = myHand.length > 1
+    ? Math.floor((usableHandWidth - handCardWidth - trumpGapExtra) / (myHand.length - 1))
+    : maxExposed;
+  const exposed = Math.max(8, Math.min(maxExposed, fitExposed));
   const overlap = myHand.length > 1 ? -(handCardWidth - exposed) : 0;
+  const infoCardScale = Math.min(uiScale, 1.55);
+  const attackerPoints = gs.capturedPoints?.[vm.attackerTeam] ?? 0;
 
   const triggerFlickThen = (callback) => {
     flickAnim.setValue(0);
@@ -155,11 +158,6 @@ export default function LandscapeLayout({ vm, actions }) {
                   {t('board.teamB')} {gs.teams?.B?.level || '2'}
                 </Text>
               </View>
-              <View style={styles.pointsBadge}>
-                <Text style={styles.pointsBadgeText}>
-                  {t('board.attackerPointsLabel', { points: gs.capturedPoints?.[vm.attackerTeam] ?? 0 })}
-                </Text>
-              </View>
             </View>
           </View>
 
@@ -182,7 +180,39 @@ export default function LandscapeLayout({ vm, actions }) {
               <SeatPod seat={vm.seatFor('north')} vm={vm} variant="landscape" scale={uiScale} />
             </View>
             <View style={styles.northRight}>
-              <TrumpCard vm={vm} compact={compactHeight} scale={Math.min(uiScale, 1.55)} />
+              <View style={styles.northRightCards}>
+                <View
+                  style={[
+                    styles.attackerCard,
+                    {
+                      width: Math.round((compactHeight ? 72 : 90) * infoCardScale),
+                      minHeight: Math.round((compactHeight ? 58 : 84) * infoCardScale),
+                      borderRadius: Math.round(11 * infoCardScale),
+                      paddingHorizontal: Math.round((compactHeight ? 5 : 6) * infoCardScale),
+                      paddingVertical: Math.round((compactHeight ? 3 : 5) * infoCardScale),
+                    },
+                  ]}
+                >
+                  <Text style={[styles.attackerCardLabel, { fontSize: Math.round(8 * infoCardScale) }]} numberOfLines={1}>
+                    {t('board.attackerScoreTitle')}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.attackerCardValue,
+                      {
+                        fontSize: Math.round((compactHeight ? 21 : 28) * infoCardScale),
+                        lineHeight: Math.round((compactHeight ? 23 : 30) * infoCardScale),
+                      },
+                    ]}
+                  >
+                    {attackerPoints}
+                  </Text>
+                  <Text style={[styles.attackerCardTarget, { fontSize: Math.round(9 * infoCardScale) }]}>
+                    {t('board.attackerScoreTarget')}
+                  </Text>
+                </View>
+                <TrumpCard vm={vm} compact={compactHeight} scale={infoCardScale} />
+              </View>
             </View>
           </View>
 
@@ -248,47 +278,55 @@ export default function LandscapeLayout({ vm, actions }) {
                 </Text>
               </View>
 
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.handScrollContent}
-                style={[styles.handScroll, { maxHeight: handCardHeight + Math.round((compactHeight ? 24 : 32) * uiScale) }]}
+              <View
+                style={styles.handCenterWrap}
+                onLayout={(e) => {
+                  const nextW = Math.floor(e.nativeEvent.layout.width);
+                  if (nextW > 0 && nextW !== handContainerWidth) setHandContainerWidth(nextW);
+                }}
               >
-                <View style={styles.handRow}>
-                  {myHand.map((card, idx) => {
-                    const isSelected = vm.selected.includes(card.id);
-                    const gap = idx === vm.firstSideIndex && vm.firstSideIndex > 0;
-                    return (
-                      <AnimatedHandCard
-                        key={card.id}
-                        isSelected={isSelected}
-                        flickAnim={flickAnim}
-                        scale={uiScale}
-                        style={{
-                          marginLeft: idx === 0 ? 0 : (gap ? Math.round(10 * uiScale) : overlap),
-                          zIndex: isSelected ? 99 : idx + 1,
-                        }}
-                      >
-                        <FortyCard
-                          card={card}
-                          size="hand"
-                          scale={uiScale}
-                          cardWidth={handCardWidth}
-                          cardHeight={handCardHeight}
-                          compact={compactHeight || myHand.length > 15}
-                          selectable={!vm.isMySeatPaused}
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.handScrollContent}
+                  style={[styles.handScroll, { maxHeight: handCardHeight + Math.round((compactHeight ? 24 : 32) * uiScale) }]}
+                >
+                  <View style={styles.handRow}>
+                    {myHand.map((card, idx) => {
+                      const isSelected = vm.selected.includes(card.id);
+                      const gap = idx === vm.firstSideIndex && vm.firstSideIndex > 0;
+                      return (
+                        <AnimatedHandCard
+                          key={card.id}
                           isSelected={isSelected}
-                          isTrump={vm.isTrumpCard(card)}
-                          isEligible={vm.eligibleIds.has(card.id)}
-                          language={vm.language}
-                          trumpTagText={t('board.trumpTag')}
-                          onPress={actions.toggleCard}
-                        />
-                      </AnimatedHandCard>
-                    );
-                  })}
-                </View>
-              </ScrollView>
+                          flickAnim={flickAnim}
+                          scale={uiScale}
+                          style={{
+                            marginLeft: idx === 0 ? 0 : (gap ? overlap + trumpGapExtra : overlap),
+                            zIndex: isSelected ? 99 : idx + 1,
+                          }}
+                        >
+                          <FortyCard
+                            card={card}
+                            size="hand"
+                            scale={uiScale}
+                            cardWidth={handCardWidth}
+                            cardHeight={handCardHeight}
+                            compact={compactHeight || myHand.length > 15}
+                            selectable={!vm.isMySeatPaused}
+                            isSelected={isSelected}
+                            isTrump={vm.isTrumpCard(card)}
+                            isEligible={vm.eligibleIds.has(card.id)}
+                            language={vm.language}
+                            trumpTagText={t('board.trumpTag')}
+                            onPress={actions.toggleCard}
+                          />
+                        </AnimatedHandCard>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
+              </View>
 
               <View style={styles.handSideRight}>
                 <BoardControls ids={LANDSCAPE_PLACEMENT.bottomRight} vm={vm} actions={actions} tone="landscape" scale={hudScale} />
@@ -389,6 +427,35 @@ const createStyles = (theme, compactHeight, width, uiScale = 1, hudScale = 1) =>
   northSpacer: { flex: 1 },
   northCenter: { alignItems: 'center', justifyContent: 'center' },
   northRight: { flex: 1, alignItems: 'flex-end', justifyContent: 'center' },
+  northRightCards: { flexDirection: 'row', alignItems: 'stretch', gap: s(6) },
+  attackerCard: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  attackerCardLabel: {
+    color: '#475569',
+    fontWeight: '900',
+    letterSpacing: 0.4,
+    textTransform: 'uppercase',
+  },
+  attackerCardValue: {
+    color: '#0F172A',
+    fontWeight: '900',
+    marginTop: 1,
+  },
+  attackerCardTarget: {
+    color: '#475569',
+    fontWeight: '800',
+    marginTop: -1,
+  },
 
   arenaRow: {
     flex: 1,
@@ -454,6 +521,7 @@ const createStyles = (theme, compactHeight, width, uiScale = 1, hudScale = 1) =>
     gap: h(6),
     paddingBottom: 4,
   },
+  handCenterWrap: { flex: 1, minWidth: 0 },
   handScroll: { flex: 1 },
   handScrollContent: {
     flexGrow: 1, justifyContent: 'center', paddingTop: s(compactHeight ? 16 : 20), paddingBottom: 2, paddingHorizontal: 6,

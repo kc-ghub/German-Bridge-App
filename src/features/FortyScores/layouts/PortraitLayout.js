@@ -25,8 +25,7 @@ export default function PortraitLayout({ vm, actions }) {
   const baseCardW = myHand.length > 15 ? 46 : 54;
   const handCardWidth = Math.round(baseCardW * portraitScale);
   const compactHand = baseCardW < 50;
-  const maxBoardW = Math.round(480 * portraitScale);
-  const handArea = Math.max(220, Math.min(width - 72, maxBoardW - 32));
+  const handArea = Math.max(220, width - Math.round(28 * portraitScale));
   const exposed = Math.max(
     Math.round(12 * portraitScale),
     Math.min(
@@ -203,8 +202,8 @@ const createStyles = (theme, scale = 1) => {
   const s = (n) => Math.round(n * scale);
   return StyleSheet.create({
   board: {
-    backgroundColor: theme.card, borderRadius: s(22), padding: s(12), width: '100%',
-    maxWidth: s(480), alignSelf: 'center', borderWidth: 2, borderColor: theme.cardBorder,
+    backgroundColor: theme.card, borderRadius: 0, paddingHorizontal: s(10), paddingVertical: s(10),
+    width: '100%', alignSelf: 'stretch', borderWidth: 0,
   },
   hud: {
     backgroundColor: theme.surface, borderRadius: s(14), padding: s(10),
