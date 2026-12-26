@@ -1455,8 +1455,18 @@ function AppContent() {
     }
 
     await runWithLoading(async () => {
+      // Ensure a live authenticated JWT exists (RLS on rooms requires role `authenticated`).
       let effectiveUserId = userId;
-      if (!effectiveUserId) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const liveSessionUser = sessionData?.session?.user || null;
+      if (liveSessionUser?.id) {
+        effectiveUserId = liveSessionUser.id;
+        if (effectiveUserId !== userId) {
+          setUserId(effectiveUserId);
+          setAuthUser(liveSessionUser);
+          setIsAnonymous(liveSessionUser.is_anonymous ?? true);
+        }
+      } else {
         const { data: anon, error: anonErr } = await supabase.auth.signInAnonymously();
         if (anonErr) throw anonErr;
         effectiveUserId = anon?.user?.id || null;
@@ -1477,7 +1487,11 @@ function AppContent() {
         .eq('id', cleanCode)
         .maybeSingle();
 
-      if (roomError || !room) {
+      if (roomError) {
+        console.warn('Room lookup error:', roomError.message);
+        throw new Error(roomError.message);
+      }
+      if (!room) {
         throw new Error(t('app.err.roomMissing', { code: cleanCode }));
       }
 
@@ -2048,7 +2062,7 @@ function AppContent() {
     }
   };
 
-  const handleResumeSavedGame = async (savedGame) => {
+  const handleResumeSavedGame = async (savedGame, customPasscode = '') => {
     if (isAnonymous || !authUser || authUser.is_anonymous) {
       setStatusBanner({ type: 'error', message: t('app.err.hostMemberOnly') });
       return;
@@ -2057,21 +2071,42 @@ function AppContent() {
     setLoading(true);
     setStatusBanner(null);
     try {
+      const hostDisplayName =
+        nickname.trim()
+        || (authUser?.user_metadata?.nickname || '').trim()
+        || (authenticatedEmail ? authenticatedEmail.split('@')[0] : '')
+        || 'Host';
+
+      // Guarantee the profiles FK exists before create_quick_room inserts seats.
+      await ensureProfile(
+        {
+          id: userId,
+          email: authenticatedEmail,
+          user_metadata: { nickname: hostDisplayName },
+        },
+        hostDisplayName,
+      );
+      setNickname(hostDisplayName);
+
       const gsSaved = savedGame.game_state || {};
       const playerCount = (savedGame.player_ids || gsSaved.players || []).length || 4;
       const mode = gsSaved.mode || 'mountain';
-      const passcode = /^\d{4}$/.test(roomPasscode)
-        ? roomPasscode
-        : String(Math.floor(1000 + Math.random() * 9000));
+      const cleanedCustom = String(customPasscode || '').trim();
+      const passcode = /^\d{4}$/.test(cleanedCustom)
+        ? cleanedCustom
+        : /^\d{4}$/.test(roomPasscode)
+          ? roomPasscode
+          : String(Math.floor(1000 + Math.random() * 9000));
 
       const { data: room, error } = await supabase.rpc('create_quick_room', {
         p_host_id: userId,
-        p_nickname: nickname.trim() || 'Host',
+        p_nickname: hostDisplayName,
         p_passcode: passcode,
         p_max_players: playerCount,
         p_round_mode: mode,
       });
       if (error) throw error;
+      if (!room?.id) throw new Error('Failed to create resumed room.');
 
       const savedPlayers = gsSaved.players || [];
       const allowedPlayerIds = Array.from(new Set([
@@ -2095,20 +2130,27 @@ function AppContent() {
         game_type: savedGame.game_type,
         game_state: lobbyGameState,
       };
-      const { error: linkErr } = await supabase
+      const { data: persistedRoom, error: linkErr } = await supabase
         .from('rooms')
         .update(linkPatch)
-        .eq('id', room.id);
+        .eq('id', room.id)
+        .select('*')
+        .single();
       if (linkErr) throw linkErr;
 
+      setUserRole('host');
       setCurrentRoom({
-        ...room,
+        ...(persistedRoom || room),
         saved_game_id: savedGame.id,
         game_type: savedGame.game_type,
         passcode,
         game_state: lobbyGameState,
       });
-      saveSession('active_game_session', { roomId: room.id, nickname: nickname.trim(), role: 'host' });
+      saveSession('active_game_session', {
+        roomId: (persistedRoom || room).id,
+        nickname: hostDisplayName,
+        role: 'host',
+      });
     } catch (err) {
       setStatusBanner({ type: 'error', message: err.message });
     } finally {
@@ -2429,11 +2471,10 @@ function AppContent() {
     );
   }
 
-  const isFortyPortraitActive = Boolean(
+  const isEdgeToEdgePortraitActive = Boolean(
     currentRoom
     && currentRoom.status === 'playing'
-    && currentRoom.game_type === 'forty_scores'
-    && fortyLayoutMode === 'portrait',
+    && (currentRoom.game_type !== 'forty_scores' || fortyLayoutMode === 'portrait'),
   );
 
   return (
@@ -2442,8 +2483,8 @@ function AppContent() {
       contentContainerStyle={[
         styles.container,
         { backgroundColor: theme.backdrop },
-        isFortyPortraitActive && { paddingHorizontal: 0, paddingVertical: 8 },
-        Platform.OS === 'web' && (isFortyPortraitActive ? {
+        isEdgeToEdgePortraitActive && { paddingHorizontal: 0, paddingVertical: 8 },
+        Platform.OS === 'web' && (isEdgeToEdgePortraitActive ? {
           paddingTop: 'max(8px, var(--sai-top, 0px))',
           paddingRight: 'var(--sai-right, 0px)',
           paddingBottom: 'max(12px, var(--sai-bottom, 0px))',

@@ -7,7 +7,7 @@ import { supabase } from '../../../supabaseClient';
 import BidWheel from './BidWheel';
 import HandView from './HandView';
 import { sortHand, calculateForbiddenBid, isFinalBidder, getPlayerSeat } from '../../core/gameEngine';
-import { getOpponentSlots, getRelativeSeatOrder, SEAT_SLOT_STYLES } from '../shared/seatLayout';
+import { getRelativeSeatOrder, getRingPositions, SELF_CARD_POS } from '../shared/seatLayout';
 import { getPause, isSeatPaused } from '../../core/gamePause.js';
 import { FullscreenButton } from '../shared/FullscreenControl';
 
@@ -51,6 +51,7 @@ const GameBoard = ({
   const { theme } = useTheme();
   const styles = useMemo(() => createStyles(theme), [theme]);
   const [handAreaWidth, setHandAreaWidth] = useState(0);
+  const [feltSize, setFeltSize] = useState({ width: 360, height: 390 });
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showBugModal, setShowBugModal] = useState(false);
   const [bugNote, setBugNote] = useState('');
@@ -169,53 +170,91 @@ const GameBoard = ({
   const boardPlayers = gs.players || players || [];
   const mySeat = boardPlayers.find((p) => p.user_id === userId)?.seat_number;
   const compactRing = boardPlayers.length > 4;
-  const opponentSlotKeys = getOpponentSlots(boardPlayers.length);
+  const ringPositions = getRingPositions(boardPlayers.length);
   const relativeOpponents = getRelativeSeatOrder(boardPlayers, mySeat);
-  const opponentBySlot = opponentSlotKeys.reduce((acc, slot, idx) => {
-    if (relativeOpponents[idx]) acc[slot] = relativeOpponents[idx];
-    return acc;
-  }, {});
+  const isBiddingPhase = gs.phase === 'bidding';
+  const podWidth = compactRing ? 76 : 92;
+  const podHeight = compactRing ? 40 : 46;
+  const cardWidth = compactRing ? 38 : 48;
+  const cardHeight = compactRing ? 52 : 68;
 
-  const renderRingPod = (player, slot) => {
-    if (!player) return null;
-    const activeTurn = String(gs.activeSeat) === String(player.seat_number);
-    const paused = isSeatPaused(gs, player.seat_number);
-    const cardsLeft = gs.hands?.[player.user_id]?.length || 0;
-    const bid = gs.bids?.[player.user_id];
-    return (
-      <View
-        style={[
-          styles.ringSlot,
-          SEAT_SLOT_STYLES[slot],
-          compactRing && styles.ringSlotCompact,
-        ]}
-      >
-        <View style={[styles.ringPod, activeTurn && styles.ringPodActive, paused && styles.ringPodPaused]}>
-          <Text style={styles.ringPodName} numberOfLines={1}>{player.nickname || t('app.player')}</Text>
-          <Text style={styles.ringPodMeta} numberOfLines={1}>
-            {cardsLeft} 🂠{bid != null ? ` · ${bid}` : ''}
-          </Text>
-          {paused ? <Text style={styles.ringPodPause}>⏸</Text> : null}
-        </View>
-        {renderPlayedCardForSeat(player.seat_number, slot)}
-      </View>
-    );
-  };
-
-  const renderPlayedCardForSeat = (seatNumber, slot) => {
+  const findPlayForSeat = (seatNumber) => {
     const activeTrick = gs.trick || [];
     const lastTrick = gs.lastTrickResult;
     const showingLast = activeTrick.length === 0 && lastTrick?.cards?.length > 0 && trickHold;
     const cards = showingLast ? lastTrick.cards : activeTrick;
-    const play = (cards || []).find((entry) => {
+    return (cards || []).find((entry) => {
       const player = boardPlayers.find((p) => p.user_id === entry.user_id);
       return Number(player?.seat_number) === Number(seatNumber);
     });
-    if (!play?.card) return <View style={styles.ringCardPlaceholder} />;
-    const suitColor = getSuitColor(play.card.suit);
+  };
+
+  const renderRingPodAt = (player, pos) => {
+    if (!player || !pos) return null;
+    const activeTurn = String(gs.activeSeat) === String(player.seat_number);
+    const paused = isSeatPaused(gs, player.seat_number);
+    const bid = gs.bids?.[player.user_id];
+    const won = gs.tricksWon?.[player.user_id] ?? 0;
+    const hasBid = bid !== undefined && bid !== null;
+    const metBid = hasBid && won === bid;
+    const left = Math.max(4, Math.min(feltSize.width - podWidth - 4, (pos.x / 100) * feltSize.width - podWidth / 2));
+    const top = Math.max(4, Math.min(feltSize.height - podHeight - 4, (pos.y / 100) * feltSize.height - podHeight / 2));
+
     return (
       <View
-        style={[styles.ringCard, compactRing && styles.ringCardCompact]}
+        key={`pod-${player.user_id}`}
+        style={[
+          styles.ringPod,
+          compactRing && styles.ringPodCompact,
+          { width: podWidth, minHeight: podHeight, left, top },
+          activeTurn && styles.ringPodActive,
+          paused && styles.ringPodPaused,
+        ]}
+      >
+        <Text style={[styles.ringPodName, compactRing && styles.ringPodNameCompact]} numberOfLines={1}>
+          {player.nickname || t('app.player')}
+        </Text>
+        {isBiddingPhase ? (
+          <Text
+            style={[
+              styles.ringPodStats,
+              compactRing && styles.ringPodStatsCompact,
+              activeTurn ? styles.ringPodBiddingNow : styles.ringPodBidText,
+            ]}
+            numberOfLines={1}
+          >
+            {hasBid
+              ? t('game.pod.bid', { bid })
+              : (activeTurn ? t('game.pod.biddingNow') : t('game.pod.waitingBid'))}
+          </Text>
+        ) : (
+          <Text style={[styles.ringPodStats, compactRing && styles.ringPodStatsCompact]} numberOfLines={1}>
+            <Text style={styles.ringPodBidText}>{t('game.pod.bid', { bid: hasBid ? bid : '—' })}</Text>
+            {' · '}
+            <Text style={metBid ? styles.ringPodWonMet : styles.ringPodWonText}>
+              {t('game.pod.won', { won })}
+            </Text>
+          </Text>
+        )}
+        {paused ? <Text style={styles.ringPodPause}>⏸</Text> : null}
+      </View>
+    );
+  };
+
+  const renderPlayedCardAt = (seatNumber, pos, keyPrefix) => {
+    const play = findPlayForSeat(seatNumber);
+    if (!play?.card || !pos) return null;
+    const suitColor = getSuitColor(play.card.suit);
+    const left = Math.max(4, Math.min(feltSize.width - cardWidth - 4, (pos.x / 100) * feltSize.width - cardWidth / 2));
+    const top = Math.max(4, Math.min(feltSize.height - cardHeight - 4, (pos.y / 100) * feltSize.height - cardHeight / 2));
+    return (
+      <View
+        key={`${keyPrefix}-${seatNumber}`}
+        style={[
+          styles.ringCard,
+          compactRing && styles.ringCardCompact,
+          { width: cardWidth, height: cardHeight, left, top },
+        ]}
         accessibilityLabel={`${getPlayerName(play.user_id)} played ${play.card.rank}${getSuitSymbol(play.card.suit)}`}
       >
         <Text style={[styles.ringCardRank, compactRing && styles.ringCardRankCompact, { color: suitColor }]}>
@@ -309,41 +348,86 @@ const GameBoard = ({
         </Text>
       ) : null}
 
+      {/* Match Strip OUTSIDE the table: Total Bids / Phase on left, Trump Card on right */}
+      {(() => {
+        const totalBids = Object.values(gs.bids || {}).reduce((sum, val) => sum + Number(val || 0), 0);
+        const cardsDealt = gs.cardsDealt || 1;
+        const bidDiff = totalBids - cardsDealt;
+        const isFight = bidDiff > 0;
+        const diffCount = Math.abs(bidDiff);
+        const tensionLabel = bidDiff === 0
+          ? t('game.bid.even')
+          : isFight
+            ? t('game.bid.fight', { n: diffCount })
+            : t('game.bid.yield', { n: diffCount });
+
+        return (
+          <View style={styles.matchStrip}>
+            {isBiddingPhase ? (
+              <View style={[styles.bidTensionBar, styles.bidTensionBidding]}>
+                <Text style={styles.bidTensionText}>
+                  {t('game.bid.phaseStrip', { cards: cardsDealt })}
+                </Text>
+              </View>
+            ) : (
+              <View style={[styles.bidTensionBar, isFight ? styles.bidTensionFight : styles.bidTensionYield]}>
+                <Text style={styles.bidTensionText}>
+                  {t('game.bid.total', { total: totalBids, cards: cardsDealt, label: tensionLabel })}
+                </Text>
+              </View>
+            )}
+
+            <View style={styles.matchTrumpBox}>
+              <Text style={styles.matchTrumpLabel}>{t('game.trump')}</Text>
+              {gs.isNoTrump ? (
+                <View style={styles.noTrumpBadge}>
+                  <Text style={styles.noTrumpText}>{t('game.noTrump')}</Text>
+                </View>
+              ) : gs.trumpCard ? (
+                <View style={styles.matchTrumpCard}>
+                  <Text style={[styles.matchTrumpRank, { color: getSuitColor(gs.trumpCard.suit) }]}>
+                    {gs.trumpCard.rank}
+                  </Text>
+                  <Text style={[styles.matchTrumpSuit, { color: getSuitColor(gs.trumpCard.suit) }]}>
+                    {getSuitSymbol(gs.trumpCard.suit)}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.trumpCardPlaceholderText}>—</Text>
+              )}
+            </View>
+          </View>
+        );
+      })()}
+
       <View style={styles.tableRail}>
         <View style={styles.feltSurfaceContainer}>
           {Platform.OS === 'web' && (
             <View style={styles.feltPerspectiveOverlay} />
           )}
-          <View style={styles.feltSurface}>
-            <View style={styles.trumpCardContainer}>
-              <Text style={styles.trumpLabel}>{t('game.trump')}</Text>
-              {currentRoom?.game_state?.isNoTrump ? (
-                <View style={styles.noTrumpBadge}>
-                  <Text style={styles.noTrumpText}>{t('game.noTrump')}</Text>
-                </View>
-              ) : currentRoom?.game_state?.trumpCard ? (
-                <View style={styles.trumpCard}>
-                  <Text style={[styles.trumpCardRank, { color: getSuitColor(currentRoom?.game_state?.trumpCard?.suit) }]}>
-                    {currentRoom?.game_state?.trumpCard?.rank}
-                  </Text>
-                  <Text style={[styles.trumpCardSuit, { color: getSuitColor(currentRoom?.game_state?.trumpCard?.suit) }]}>
-                    {getSuitSymbol(currentRoom?.game_state?.trumpCard?.suit)}
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.trumpCardPlaceholder}>
-                  <Text style={styles.trumpCardPlaceholderText}>—</Text>
-                </View>
-              )}
-            </View>
-
+          <View
+            style={styles.feltSurface}
+            onLayout={(e) => {
+              const { width: fw, height: fh } = e.nativeEvent.layout;
+              if (fw > 0 && fh > 0 && (Math.abs(fw - feltSize.width) > 2 || Math.abs(fh - feltSize.height) > 2)) {
+                setFeltSize({ width: fw, height: fh });
+              }
+            }}
+          >
+            {/* Opponent Info Pods + Played Cards distributed evenly around inner perimeter */}
             <View style={styles.seatRing} pointerEvents="box-none">
-              {opponentSlotKeys.map((slot) => (
-                <React.Fragment key={slot}>
-                  {renderRingPod(opponentBySlot[slot], slot)}
-                </React.Fragment>
-              ))}
-              {renderRingPod(boardPlayers.find((p) => Number(p.seat_number) === Number(mySeat)), 'S')}
+              {ringPositions.map((pos, idx) => {
+                const opp = relativeOpponents[idx];
+                if (!opp) return null;
+                return (
+                  <React.Fragment key={opp.user_id || pos.slot}>
+                    {renderRingPodAt(opp, pos.pod)}
+                    {renderPlayedCardAt(opp.seat_number, pos.card, 'opp-card')}
+                  </React.Fragment>
+                );
+              })}
+              {/* Local player's own played card ONLY (no self info box), always bottom-center */}
+              {mySeat != null ? renderPlayedCardAt(mySeat, SELF_CARD_POS, 'self-card') : null}
             </View>
 
             {pause ? (
@@ -363,21 +447,6 @@ const GameBoard = ({
                     ? t('game.turn.yourBid')
                     : t('game.turn.waitingBid', { name: getPlayerName(currentRoom?.game_state?.activeSeat) })}
                 </Text>
-
-                <View style={styles.bidderGrid}>
-                  {currentRoom?.game_state?.players?.map((p) => {
-                    const playerBid = currentRoom?.game_state?.bids?.[p.user_id];
-                    const hasBid = playerBid !== undefined;
-                    return (
-                      <View key={p.user_id} style={styles.bidderPod}>
-                        <Text style={styles.bidderName} numberOfLines={1}>{getPlayerName(p.user_id)}</Text>
-                        <Text style={[styles.bidderBid, hasBid && styles.bidderBidPlaced]}>
-                          {hasBid ? playerBid : '?'}
-                        </Text>
-                      </View>
-                    );
-                  })}
-                </View>
 
                 {currentRoom?.game_state?.activeSeat === getPlayerSeat(currentRoom?.game_state, userId)
                   && !isSeatPaused(gs, getPlayerSeat(currentRoom?.game_state, userId)) && (() => {
@@ -404,13 +473,11 @@ const GameBoard = ({
               </View>
             ) : (currentRoom?.game_state?.phase === 'trick' || trickHold) ? (
               (() => {
-                const mySeat = getPlayerSeat(currentRoom?.game_state, userId);
-                const isMyTurn = String(currentRoom?.game_state?.activeSeat) === String(mySeat)
-                  && !isSeatPaused(gs, mySeat);
+                const mySeatNum = getPlayerSeat(currentRoom?.game_state, userId);
+                const isMyTurn = String(currentRoom?.game_state?.activeSeat) === String(mySeatNum)
+                  && !isSeatPaused(gs, mySeatNum);
                 const activeTrick = currentRoom?.game_state?.trick || [];
                 const lastTrick = currentRoom?.game_state?.lastTrickResult;
-                const isShowingLastTrick = activeTrick.length === 0 && lastTrick?.cards?.length > 0 && trickHold;
-                const displayCards = isShowingLastTrick ? lastTrick.cards : activeTrick;
 
                 const isFinalTrick = currentRoom?.game_state?.phase === 'scoring' || currentRoom?.game_state?.phase === 'game_over';
                 let statusTitle = t('game.turn.waitingPlay', {
@@ -430,28 +497,9 @@ const GameBoard = ({
                     : t('game.turn.waitingPlay', { name: getPlayerName(currentRoom?.game_state?.activeSeat) });
                 }
 
-                const totalBids = Object.values(currentRoom?.game_state?.bids || {}).reduce(
-                  (sum, val) => sum + Number(val || 0),
-                  0
-                );
-                const cardsDealt = currentRoom?.game_state?.cardsDealt || 1;
-                const bidDiff = totalBids - cardsDealt;
-                const isFight = bidDiff > 0;
-                const diffCount = Math.abs(bidDiff);
-                const tensionLabel = bidDiff === 0
-                  ? t('game.bid.even')
-                  : isFight
-                    ? t('game.bid.fight', { n: diffCount })
-                    : t('game.bid.yield', { n: diffCount });
-
                 return (
-                  <View style={styles.feltCenterConsole}>
-                    <View style={[styles.bidTensionBar, isFight ? styles.bidTensionFight : styles.bidTensionYield]}>
-                      <Text style={styles.bidTensionText}>
-                        {t('game.bid.total', { total: totalBids, cards: cardsDealt, label: tensionLabel })}
-                      </Text>
-                    </View>
-                    <Text style={styles.centerConsoleTitle}>{statusTitle}</Text>
+                  <View style={styles.centerStatusOverlay} pointerEvents="none">
+                    <Text style={styles.centerStatusPill}>{statusTitle}</Text>
                   </View>
                 );
               })()
@@ -796,18 +844,62 @@ const GameBoard = ({
 const createStyles = (theme) => StyleSheet.create({
   cardWide: {
     backgroundColor: theme.card,
-    paddingHorizontal: 12,
-    paddingVertical: 14,
-    borderRadius: 24,
+    paddingHorizontal: 8,
+    paddingVertical: 10,
+    borderRadius: 0,
     width: '100%',
-    maxWidth: 414,
-    minHeight: 780,
-    alignSelf: 'center',
+    minHeight: 740,
+    alignSelf: 'stretch',
     justifyContent: 'space-between',
     overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: theme.cardBorder,
+    borderWidth: 0,
   },
+  matchStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: theme.surface,
+    borderWidth: 1,
+    borderColor: theme.surfaceBorder,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginBottom: 8,
+    gap: 8,
+  },
+  bidTensionBidding: {
+    backgroundColor: theme.infoBg,
+    borderColor: theme.infoBorder,
+  },
+  matchTrumpBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  matchTrumpLabel: {
+    color: theme.warnText,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.4,
+  },
+  matchTrumpCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.5,
+    borderColor: '#F59E0B',
+    borderRadius: 9,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    gap: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+    elevation: 3,
+  },
+  matchTrumpRank: { fontSize: 16, fontWeight: '900', lineHeight: 18 },
+  matchTrumpSuit: { fontSize: 17, fontWeight: '900', lineHeight: 18 },
   topHUD: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -928,61 +1020,90 @@ const createStyles = (theme) => StyleSheet.create({
     backgroundColor: theme.feltBg,
     borderColor: theme.feltBorder,
     borderWidth: 1.5,
-    borderRadius: 22,
-    padding: 14,
-    minHeight: 380,
+    borderRadius: 20,
+    padding: 12,
+    minHeight: 400,
     position: 'relative',
+    justifyContent: 'center',
   },
   seatRing: {
     position: 'absolute',
-    top: 74,
-    left: 8,
-    right: 8,
-    bottom: 8,
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 10,
   },
-  ringSlot: {
-    position: 'absolute',
-    alignItems: 'center',
-    maxWidth: 86,
-  },
-  ringSlotCompact: { maxWidth: 64 },
   ringPod: {
-    backgroundColor: theme.surface,
-    borderRadius: 8,
+    position: 'absolute',
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    borderRadius: 10,
     borderWidth: 1.5,
-    borderColor: theme.surfaceBorder,
-    paddingHorizontal: 5,
-    paddingVertical: 3,
+    borderColor: 'rgba(255,255,255,0.22)',
+    paddingHorizontal: 7,
+    paddingVertical: 4,
     alignItems: 'center',
-    minWidth: 54,
-    maxWidth: 86,
+    justifyContent: 'center',
     zIndex: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 4,
   },
-  ringPodActive: { borderColor: theme.podActiveBorder, backgroundColor: theme.podActiveBg },
+  ringPodCompact: { paddingHorizontal: 5, paddingVertical: 3, borderRadius: 8 },
+  ringPodActive: { borderColor: '#FACC15', backgroundColor: 'rgba(30, 41, 59, 0.96)', borderWidth: 2 },
   ringPodPaused: { borderColor: theme.podPausedBorder, backgroundColor: theme.podPausedBg },
-  ringPodName: { color: theme.text, fontSize: 9, fontWeight: '800', maxWidth: 80 },
-  ringPodMeta: { color: theme.mutedText, fontSize: 8, fontWeight: '700', marginTop: 1 },
+  ringPodName: { color: '#F8FAFC', fontSize: 11.5, fontWeight: '900', maxWidth: 84 },
+  ringPodNameCompact: { fontSize: 10, maxWidth: 68 },
+  ringPodStats: { fontSize: 12, fontWeight: '900', marginTop: 1 },
+  ringPodStatsCompact: { fontSize: 10.5 },
+  ringPodBidText: { color: '#7DD3FC', fontWeight: '900' },
+  ringPodWonText: { color: '#FDE047', fontWeight: '900' },
+  ringPodWonMet: { color: '#4ADE80', fontWeight: '900' },
+  ringPodBiddingNow: { color: '#FBBF24', fontWeight: '900' },
   ringPodPause: { position: 'absolute', top: -6, right: -5, fontSize: 11 },
   ringCard: {
-    width: 48,
-    height: 68,
-    backgroundColor: '#ffffff',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
+    position: 'absolute',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 7,
+    borderWidth: 1.2,
+    borderColor: '#CBD5E1',
     padding: 3,
-    marginTop: 3,
-    justifyContent: 'space-between',
+    justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 14,
+    zIndex: 11,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.35,
+    shadowRadius: 5,
+    elevation: 5,
   },
-  ringCardCompact: { width: 30, height: 46, padding: 2, marginTop: 2 },
-  ringCardRank: { fontSize: 13, lineHeight: 14, fontWeight: '800' },
-  ringCardRankCompact: { fontSize: 10, lineHeight: 11 },
-  ringCardSuit: { fontSize: 21, lineHeight: 23 },
-  ringCardSuitCompact: { fontSize: 15, lineHeight: 16 },
-  ringCardPlaceholder: { width: 48, height: 68, marginTop: 3 },
+  ringCardCompact: { padding: 2, borderRadius: 6 },
+  ringCardRank: { fontSize: 15, lineHeight: 16, fontWeight: '900' },
+  ringCardRankCompact: { fontSize: 12, lineHeight: 13 },
+  ringCardSuit: { fontSize: 22, lineHeight: 24 },
+  ringCardSuitCompact: { fontSize: 16, lineHeight: 18 },
+  centerStatusOverlay: {
+    position: 'absolute',
+    top: '48%',
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+    zIndex: 18,
+  },
+  centerStatusPill: {
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(250, 204, 21, 0.55)',
+    color: '#FDE047',
+    fontSize: 13,
+    fontWeight: '900',
+    paddingHorizontal: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    textAlign: 'center',
+  },
   feltPauseNotice: {
     position: 'absolute',
     top: '44%',

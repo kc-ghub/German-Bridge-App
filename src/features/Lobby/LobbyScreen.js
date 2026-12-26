@@ -77,6 +77,7 @@ export default function LobbyScreen({
   const [accountNotice, setAccountNotice] = useState('');
   const [swapSourceSeat, setSwapSourceSeat] = useState(null);
   const [selectedSavedGame, setSelectedSavedGame] = useState(null);
+  const [resumePasscode, setResumePasscode] = useState('');
   const [selectedPlayerStats, setSelectedPlayerStats] = useState(null);
   const memberCount = players.filter(p => p.is_anonymous === false).length;
   const allMembers = players.length > 0 && memberCount === players.length;
@@ -547,7 +548,14 @@ export default function LobbyScreen({
                       <TouchableOpacity
                         style={[styles.savedGameResumeBtn, loading && { opacity: 0.5 }]}
                         disabled={loading}
-                        onPress={() => setSelectedSavedGame(game)}
+                        onPress={() => {
+                          setResumePasscode(
+                            /^\d{4}$/.test(roomPasscode)
+                              ? roomPasscode
+                              : String(Math.floor(1000 + Math.random() * 9000)),
+                          );
+                          setSelectedSavedGame(game);
+                        }}
                       >
                         <Text style={styles.savedGameResumeText}>{t('lobby.saved.details')}</Text>
                       </TouchableOpacity>
@@ -895,17 +903,30 @@ export default function LobbyScreen({
                 })}
               </ScrollView>
 
+              <Text style={styles.savedModalLabel}>{t('lobby.saved.passcodeLabel')}</Text>
+              <TextInput
+                style={styles.input}
+                placeholder={t('lobby.host.passcodePlaceholder')}
+                placeholderTextColor={theme.placeholder}
+                keyboardType="number-pad"
+                maxLength={4}
+                value={resumePasscode}
+                onChangeText={(text) => setResumePasscode(text.replace(/\D/g, ''))}
+              />
+              <Text style={styles.savedModalMeta}>{t('lobby.saved.passcodeHint')}</Text>
+
               <View style={styles.savedModalActions}>
                 <TouchableOpacity style={styles.savedModalCancel} onPress={() => setSelectedSavedGame(null)}>
                   <Text style={styles.savedModalCancelText}>{t('app.cancel')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={styles.savedModalOpen}
-                  disabled={loading}
+                  style={[styles.savedModalOpen, (loading || !/^\d{4}$/.test(resumePasscode)) && { opacity: 0.45 }]}
+                  disabled={loading || !/^\d{4}$/.test(resumePasscode)}
                   onPress={() => {
                     const game = selectedSavedGame;
+                    const code = resumePasscode;
                     setSelectedSavedGame(null);
-                    onResumeSavedGame(game);
+                    onResumeSavedGame(game, code);
                   }}
                 >
                   <Text style={styles.savedModalOpenText}>{t('lobby.saved.openOriginal')}</Text>
