@@ -32,6 +32,8 @@ import {
   playCards,
   computeScoreBand,
   scoreHand,
+  canOfferSkipRemainingTricks,
+  voteSkipRemainingTricks,
   markReadyForNextRound,
 } from './engines/fortyScoresEngine.js';
 
@@ -937,10 +939,10 @@ test('match win at level A requires defending as Host starting at A', () => {
   eq(attackerWin.teams.B.level, 'A');
   eq(r1.newBankerSeat, 4, 'Team B takes Hostship');
 
-  // 2. Defending Host starting at K and jumping to A does NOT win yet
-  const fromK = scoringState({ capturedB: 0, winnerTeam: 'A', levelA: 'K', flagA: true });
+  // 2. Defending Host starting at K with non-zero attacker pts (+1 to A) does NOT win yet
+  const fromK = scoringState({ capturedB: 20, winnerTeam: 'A', levelA: 'K', flagA: true });
   const r2 = scoreHand(fromK);
-  eq(r2.wonMatch, false, 'must start the round at Level A to win');
+  eq(r2.wonMatch, false, 'non-shutout defense from K to A does not win match yet');
   eq(fromK.phase, PHASES.HAND_COMPLETE);
   eq(fromK.teams.A.level, 'A');
 
@@ -1198,6 +1200,133 @@ test('markReadyForNextRound collects ready players and auto-starts when all read
   markReadyForNextRound(state, 'u4');
   eq(state.phase, PHASES.DEALING, '4th ready auto-starts next hand');
   deepEq(state.readyNextRoundPlayers, []);
+});
+
+// ── 16. Host Rank 10+ shutout win & Rank 2 skip-tricks vote ──────────────────
+test('defending host at rank 10+ wins match immediately on 0 attacker points', () => {
+  for (const rank of ['10', 'J', 'Q', 'K', 'A']) {
+    const state = scoringState({
+      levelA: rank,
+      levelB: '5',
+      capturedB: 0,
+      winnerTeam: 'A',
+    });
+    const res = scoreHand(state);
+    eq(res.wonMatch, true, `host at ${rank} with 0 attacker pts wins match`);
+    eq(state.phase, PHASES.MATCH_OVER, `phase is MATCH_OVER for host rank ${rank}`);
+    eq(state.matchWinner, 'A', `team A wins match at host rank ${rank}`);
+  }
+});
+
+test('defending host at rank 9 with 0 attacker points advances to A without winning match', () => {
+  const state = scoringState({
+    levelA: '9',
+    levelB: '5',
+    capturedB: 0,
+    winnerTeam: 'A',
+  });
+  const res = scoreHand(state);
+  eq(res.wonMatch, false, 'host at 9 does not win match immediately');
+  eq(state.phase, PHASES.HAND_COMPLETE, 'continues to next hand');
+  eq(state.teams.A.level, 'A', 'advances +5 from 9 to A');
+  eq(state.matchWinner, null);
+});
+
+test('attackers at rank 10+ scoring high advance up to A without winning match', () => {
+  const state = scoringState({
+    levelA: '5',
+    levelB: '10',
+    capturedB: 95,
+    buried: [c('H', '5')],
+    winnerTeam: 'B',
+  });
+  const res = scoreHand(state);
+  eq(res.totalPoints, 100);
+  eq(res.bankerStays, false, 'attackers take hostship');
+  eq(res.wonMatch, false, 'attackers never win match directly');
+  eq(state.phase, PHASES.HAND_COMPLETE);
+  eq(state.teams.B.level, 'A', 'attackers cap at A');
+});
+
+test('rank 2 skip-tricks vote: unanimous agree settles cleanly and is idempotent', () => {
+  const state = createHandState({
+    phase: PHASES.PLAYING,
+    bankerSeat: 1,
+    bankerTeam: 'A',
+    trumpSuit: 'S',
+    handLevel: '5',
+    teams: {
+      A: { level: '5', hasWonLevel2AsBanker: true },
+      B: { level: '2', hasWonLevel2AsBanker: false },
+    },
+    capturedPoints: { A: 0, B: 35 },
+    buriedCards: [c('H', 'K'), c('D', '10')], // 20 pts buried must NOT be added on skip
+    hands: {
+      1: [c('H', 'A')],
+      2: [c('S', '2')],
+      3: [c('C', '3')],
+      4: [c('D', '4')],
+    },
+    players: [
+      { user_id: 'u1', seat_number: 1 },
+      { user_id: 'u2', seat_number: 2 },
+      { user_id: 'u3', seat_number: 3 },
+      { user_id: 'u4', seat_number: 4 },
+    ],
+  });
+
+  eq(canOfferSkipRemainingTricks(state), false, 'not offered below 40 pts');
+  state.capturedPoints.B = 45;
+  eq(canOfferSkipRemainingTricks(state), true, 'offered when rank 2 attackers reach 40+ pts');
+
+  voteSkipRemainingTricks(state, 'u1', 'agree');
+  voteSkipRemainingTricks(state, 'u2', 'agree');
+  voteSkipRemainingTricks(state, 'u3', 'agree');
+  eq(state.phase, PHASES.PLAYING, '3/4 votes stays in PLAYING');
+
+  voteSkipRemainingTricks(state, 'u4', 'agree');
+  eq(state.phase, PHASES.HAND_COMPLETE, '4/4 unanimous agree settles immediately');
+  eq(state.scoreResult.totalPoints, 45, 'uses current attacker points');
+  eq(state.scoreResult.buriedBonus, 0, 'no buried bonus when skipping remaining tricks');
+  eq(state.scoreResult.bankerStays, false, 'hostship transfers to attackers');
+  eq(state.teams.B.level, '2', 'rank 2 attackers stay at 2');
+  eq(state.handResults.length, 1);
+
+  // Idempotency: duplicate tap after settlement does not double-settle
+  const versionAfter = state.version;
+  voteSkipRemainingTricks(state, 'u4', 'agree');
+  eq(state.handResults.length, 1, 'no duplicate handResult');
+  eq(state.version, versionAfter, 'version unchanged on duplicate call');
+});
+
+test('rank 2 skip-tricks vote: single decline dismisses prompt for rest of round', () => {
+  const state = createHandState({
+    phase: PHASES.PLAYING,
+    bankerSeat: 1,
+    bankerTeam: 'A',
+    trumpSuit: 'S',
+    handLevel: '5',
+    teams: {
+      A: { level: '5', hasWonLevel2AsBanker: true },
+      B: { level: '2', hasWonLevel2AsBanker: false },
+    },
+    capturedPoints: { A: 0, B: 40 },
+    hands: { 1: [c('H', 'A')], 2: [c('S', '2')], 3: [c('C', '3')], 4: [c('D', '4')] },
+    players: [
+      { user_id: 'u1', seat_number: 1 },
+      { user_id: 'u2', seat_number: 2 },
+      { user_id: 'u3', seat_number: 3 },
+      { user_id: 'u4', seat_number: 4 },
+    ],
+  });
+
+  eq(canOfferSkipRemainingTricks(state), true);
+  voteSkipRemainingTricks(state, 'u1', 'agree');
+  voteSkipRemainingTricks(state, 'u2', 'decline');
+
+  eq(state.phase, PHASES.PLAYING, 'remains in PLAYING');
+  eq(state.skipPromptDismissed, true, 'prompt dismissed for rest of round');
+  eq(canOfferSkipRemainingTricks(state), false, 'no longer offered this round');
 });
 
 // ── summary ──────────────────────────────────────────────────────────────────

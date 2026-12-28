@@ -365,6 +365,8 @@ export function createMatch(options = {}) {
     pause: null,
     nextHand: null,
     matchWinner: null,
+    skipRoundVotes: {},
+    skipPromptDismissed: false,
     version: 0,
   };
 }
@@ -394,6 +396,8 @@ export function createHandState(overrides = {}) {
   state.capturedPoints = overrides.capturedPoints || { A: 0, B: 0 };
   state.revolution = overrides.revolution || { usedSeats: [], pendingCallerSeat: null };
   state.readyNextRoundPlayers = overrides.readyNextRoundPlayers || [];
+  state.skipRoundVotes = overrides.skipRoundVotes || {};
+  state.skipPromptDismissed = Boolean(overrides.skipPromptDismissed);
   if (state.startingHostLevel == null && state.bankerTeam) {
     state.startingHostLevel = state.handLevel || state.teams[state.bankerTeam].level;
   }
@@ -468,6 +472,8 @@ export function startHand(state, options = {}) {
   state.scoreResult = null;
   state.nextHand = null;
   state.readyNextRoundPlayers = [];
+  state.skipRoundVotes = {};
+  state.skipPromptDismissed = false;
   state.version += 1;
   return state;
 }
@@ -1045,11 +1051,14 @@ export function computeScoreBand(points, wonLastTrick) {
     : { bankerStays: true, delta: 5 };
 }
 
-export function scoreHand(state, seat = null) {
+export function scoreHand(state, seat = null, options = {}) {
   ensurePhase(state, PHASES.SCORING);
-  if (!state.lastTrick) throw fail('NO_LAST_TRICK', 'cannot score without a completed trick');
+  const skippedRemaining = Boolean(options?.skippedRemaining);
+  if (!state.lastTrick && !skippedRemaining) {
+    throw fail('NO_LAST_TRICK', 'cannot score without a completed trick');
+  }
 
-  if (seat != null) {
+  if (seat != null && !skippedRemaining) {
     const controllerSeat = state.lastTrick?.winnerSeat ?? state.trickLeaderSeat ?? null;
     if (controllerSeat != null && Number(seat) !== Number(controllerSeat)) {
       throw fail('NOT_SCORE_CONTROLLER', String(seat));
@@ -1058,7 +1067,9 @@ export function scoreHand(state, seat = null) {
 
   const bankerTeam = state.bankerTeam;
   const attackerTeam = otherTeam(bankerTeam);
-  const wonLastTrick = state.lastTrick.winnerTeam === attackerTeam;
+  const wonLastTrick = skippedRemaining
+    ? false
+    : state.lastTrick.winnerTeam === attackerTeam;
 
   const capturedPoints = state.capturedPoints[attackerTeam] || 0;
   const buriedBonus = wonLastTrick ? pointsOfCards(state.buriedCards) : 0;
@@ -1083,7 +1094,15 @@ export function scoreHand(state, seat = null) {
     hasWonLevel2AsBanker: levelResult.hasWonLevel2AsBanker,
   };
 
-  const wonMatch = Boolean(band.bankerStays && startingHostLevel === 'A' && levelResult.wonMatch);
+  const hostShutoutWin = Boolean(
+    band.bankerStays
+    && totalPoints === 0
+    && levelIndex(startingHostLevel) >= levelIndex('10'),
+  );
+  const wonMatch = Boolean(
+    (band.bankerStays && startingHostLevel === 'A' && levelResult.wonMatch)
+    || hostShutoutWin,
+  );
 
   const newBankerSeat = band.bankerStays
     ? state.bankerSeat
@@ -1134,6 +1153,58 @@ export function scoreHand(state, seat = null) {
 
   state.version += 1;
   return state.scoreResult;
+}
+
+export function canOfferSkipRemainingTricks(state) {
+  if (!state || state.phase !== PHASES.PLAYING) return false;
+  if (state.skipPromptDismissed) return false;
+  if (!state.bankerTeam) return false;
+  const attackerTeam = otherTeam(state.bankerTeam);
+  if (state.teams?.[attackerTeam]?.level !== '2') return false;
+  if ((state.capturedPoints?.[attackerTeam] || 0) < 40) return false;
+  const hands = state.hands || {};
+  return Object.values(hands).some((hand) => Array.isArray(hand) && hand.length > 0);
+}
+
+export function voteSkipRemainingTricks(state, userId, vote) {
+  if (!userId) throw fail('BAD_USER', 'userId required');
+  if (vote !== 'agree' && vote !== 'decline') {
+    throw fail('BAD_VOTE', 'vote must be agree or decline');
+  }
+  // Idempotency guard: if already settled, dismissed, or ineligible, no-op safely.
+  if (!canOfferSkipRemainingTricks(state)) {
+    return state;
+  }
+
+  state.skipRoundVotes = {
+    ...(state.skipRoundVotes || {}),
+    [userId]: vote,
+  };
+
+  if (vote === 'decline') {
+    state.skipPromptDismissed = true;
+    state.version += 1;
+    return state;
+  }
+
+  const seatedIds = (Array.isArray(state.players) ? state.players : [])
+    .map((p) => p?.user_id)
+    .filter(Boolean);
+  const allAgreed = seatedIds.length >= 4
+    ? seatedIds.every((pid) => state.skipRoundVotes[pid] === 'agree')
+    : Object.values(state.skipRoundVotes).filter((v) => v === 'agree').length >= 4;
+
+  if (allAgreed) {
+    state.hands = emptyHands();
+    state.playedCards = [];
+    state.skipPromptDismissed = true;
+    state.phase = PHASES.SCORING;
+    scoreHand(state, null, { skippedRemaining: true });
+    return state;
+  }
+
+  state.version += 1;
+  return state;
 }
 
 export function markReadyForNextRound(state, userId, { autoStart = true } = {}) {
@@ -1210,6 +1281,8 @@ export const fortyScoresEngine = {
   playCards,
   computeScoreBand,
   scoreHand,
+  canOfferSkipRemainingTricks,
+  voteSkipRemainingTricks,
   markReadyForNextRound,
   getAttackerTeam,
   isAttackerSeat,

@@ -22,6 +22,8 @@ import {
   callRevolution,
   answerRevolution,
   playCards,
+  canOfferSkipRemainingTricks,
+  voteSkipRemainingTricks,
   markReadyForNextRound,
   startNextHand,
   dealNextCard,
@@ -704,6 +706,9 @@ export default function useFortyFunController({
   const requireAllReady = gs.config?.requireAllReady !== false;
   const readyPlayers = Array.isArray(gs.readyNextRoundPlayers) ? gs.readyNextRoundPlayers : [];
   const isMeReady = Boolean(userId && readyPlayers.includes(userId));
+  const skipRoundVotes = gs.skipRoundVotes || {};
+  const mySkipVote = userId ? (skipRoundVotes[userId] || null) : null;
+  const showSkipPrompt = Boolean(canOfferSkipRemainingTricks(gs));
   const sortedRoster = [...players].sort((a, b) => (a.seat_number || 0) - (b.seat_number || 0));
   const showingFinalTrick = (phase === PHASES.HAND_COMPLETE || phase === PHASES.MATCH_OVER)
     && !scoringRevealed
@@ -848,6 +853,9 @@ export default function useFortyFunController({
     requireAllReady,
     readyPlayers,
     isMeReady,
+    showSkipPrompt,
+    skipRoundVotes,
+    mySkipVote,
     // host / save / misc
     canSaveGame,
     canTakeOverHost,
@@ -877,6 +885,7 @@ export default function useFortyFunController({
     callRevolution: () => commit((s) => callRevolution(s, mySeat)),
     answerRevolution: (approve) => commit((s) => answerRevolution(s, mySeat, approve)),
     beginBurying: () => commit((s) => beginBurying(s)),
+    voteSkipRound: (vote) => commit((s) => voteSkipRemainingTricks(s, userId, vote)),
     markReady: () => commit((s) => markReadyForNextRound(s, userId, { autoStart: true })),
     startNextHand: () => commit((s) => startNextHand(s)),
     save: handleSave,

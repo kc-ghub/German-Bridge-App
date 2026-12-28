@@ -224,6 +224,56 @@ export default function FortyModals({ vm, actions, ui }) {
         </View>
       </Modal>
 
+      <Modal
+        visible={Boolean(vm.showSkipPrompt)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {}}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{t('board.skipVote.title')}</Text>
+            <Text style={styles.modalBody}>{t('board.skipVote.body')}</Text>
+            <View style={styles.skipChecklist}>
+              {(vm.sortedRoster || []).map((p) => {
+                const agreed = vm.skipRoundVotes?.[p.user_id] === 'agree';
+                return (
+                  <View
+                    key={`skip-${p.user_id || p.seat_number}`}
+                    style={[styles.skipPill, agreed && styles.skipPillAgreed]}
+                  >
+                    <Text style={[styles.skipPillText, agreed && styles.skipPillTextAgreed]}>
+                      {agreed ? '✅' : '⏳'} {p.nickname || playerName(p.seat_number)}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+            <View style={styles.row}>
+              <TouchableOpacity
+                style={[
+                  styles.skipAgreeBtn,
+                  (vm.mySkipVote === 'agree' || vm.busy) && styles.skipBtnDisabled,
+                ]}
+                disabled={vm.mySkipVote === 'agree' || vm.busy}
+                onPress={() => actions.voteSkipRound('agree')}
+              >
+                <Text style={styles.skipAgreeText}>
+                  {vm.mySkipVote === 'agree' ? t('board.skipVote.agreed') : t('board.skipVote.agree')}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.secondary, vm.busy && styles.skipBtnDisabled]}
+                disabled={vm.busy}
+                onPress={() => actions.voteSkipRound('decline')}
+              >
+                <Text style={styles.secondaryText}>{t('board.skipVote.decline')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={ui.showExit} transparent animationType="fade" onRequestClose={ui.closeExit}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
@@ -359,4 +409,22 @@ const createStyles = (theme) => StyleSheet.create({
     borderRadius: 10, paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center', marginTop: 8,
   },
   dangerText: { color: theme.dangerText, fontSize: 12, fontWeight: '800' },
+  skipChecklist: {
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6, marginBottom: 10,
+  },
+  skipPill: {
+    backgroundColor: theme.surface, borderWidth: 1, borderColor: theme.surfaceBorder,
+    borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4,
+  },
+  skipPillAgreed: {
+    borderColor: theme.hostBtn, backgroundColor: theme.podPausedBg,
+  },
+  skipPillText: { color: theme.subtleText, fontSize: 11, fontWeight: '700' },
+  skipPillTextAgreed: { color: theme.text, fontWeight: '800' },
+  skipAgreeBtn: {
+    backgroundColor: theme.hostBtn, borderRadius: 10,
+    paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center', marginTop: 8,
+  },
+  skipAgreeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  skipBtnDisabled: { opacity: 0.55 },
 });
