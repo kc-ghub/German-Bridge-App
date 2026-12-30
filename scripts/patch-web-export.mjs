@@ -25,8 +25,9 @@ if (/<meta\s+name="viewport"[^>]*>/i.test(html)) {
 const requiredHeadTags = [
   { test: /name="apple-mobile-web-app-capable"/i, tag: '<meta name="apple-mobile-web-app-capable" content="yes" />' },
   { test: /name="apple-mobile-web-app-status-bar-style"/i, tag: '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />' },
-  { test: /name="apple-mobile-web-app-title"/i, tag: '<meta name="apple-mobile-web-app-title" content="40 Fun" />' },
+  { test: /name="apple-mobile-web-app-title"/i, tag: '<meta name="apple-mobile-web-app-title" content="Bridge Lite" />' },
   { test: /name="mobile-web-app-capable"/i, tag: '<meta name="mobile-web-app-capable" content="yes" />' },
+  { test: /rel="icon"[^>]*type="image\/png"/i, tag: '<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />' },
   { test: /rel="manifest"/i, tag: '<link rel="manifest" href="/manifest.json" />' },
   { test: /rel="apple-touch-icon"/i, tag: '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />' },
 ];

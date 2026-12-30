@@ -226,7 +226,7 @@ export default function LandscapeLayout({ vm, actions }) {
             <View style={styles.centerArena}>
               <View style={styles.centerWatermarkWrap} pointerEvents="none">
                 <Text style={styles.watermarkTitle}>
-                  四十分 • {t('game.hud.desk', { id: vm.currentRoom?.id || '?' })}
+                  {t('games.forty_scores')} • {t('game.hud.desk', { id: vm.currentRoom?.id || '?' })}
                 </Text>
                 {turnLine ? <Text style={styles.watermarkTurn}>{turnLine}</Text> : null}
               </View>

@@ -306,7 +306,7 @@ export default function FortyModals({ vm, actions, ui }) {
 const createStyles = (theme) => StyleSheet.create({
   modalOverlay: {
     flex: 1,
-    backgroundColor: theme.overlay,
+    backgroundColor: 'rgba(2, 6, 23, 0.88)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 16,

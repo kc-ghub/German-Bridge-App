@@ -1,9 +1,10 @@
 {
   "expo": {
-    "name": "40 Fun",
+    "name": "Bridge Lite",
     "slug": "german-bridge-app",
     "version": "1.0.0",
     "orientation": "default",
+    "icon": "./public/icon-512.png",
     "userInterfaceStyle": "automatic",
     "splash": {
       "resizeMode": "contain",
@@ -14,8 +15,8 @@
     },
     "web": {
       "bundler": "metro",
-      "name": "40 Fun",
-      "shortName": "40 Fun",
+      "name": "Bridge Lite",
+      "shortName": "Bridge Lite",
       "display": "standalone",
       "orientation": "any",
       "startUrl": "/",
